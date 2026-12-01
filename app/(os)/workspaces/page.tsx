@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -11,9 +12,11 @@ import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import { TablePagination } from "@/components/ui/table";
+import { TableActionMenu } from "@/components/ui/table-action-menu";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/primitives";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { WorkspaceBadge } from "@/components/ui/workspace-badge";
 import { KpiCard } from "@/components/ui/kpi-card";
 import { getDemoValue, saveDemoValue } from "@/lib/demo-session";
@@ -67,6 +70,10 @@ function FieldError({ error }) {
   return error ? <span className="lead-form-error">{String(error)}</span> : null;
 }
 
+function maintenanceSeverityTone(severity: string) {
+  return severity === "LOW" ? "success" : severity === "MEDIUM" ? "accent" : "danger";
+}
+
 function formatDate(value?: string) {
   if (!value) return "—";
   const date = new Date(value);
@@ -99,14 +106,15 @@ function WorkspaceConfigForm({ workspace, workspaces, onCancel, onSave }) {
     onSave({ ...workspace, ...values, label: values.label.trim(), capacity: values.capacity === "" ? "" : Number(values.capacity) });
   };
   const error = (field) => formState.errors[field]?.message;
-  return <div className="inline-form-card"><div className="card-heading"><div><span className="seat-details-label">Workspace setup</span><h2>Workspace configuration</h2><p className="muted-copy">Update the mapped area without changing its operational maintenance state.</p></div><Settings2 size={21} /></div><form className="inline-form-grid" onSubmit={handleSubmit(submit)}><label className="settings-label">Workspace name<Input className={error("label") ? "has-error" : ""} {...register("label")} aria-invalid={Boolean(error("label"))} />{error("label") && <FieldError error={error("label")} />}</label><WorkspaceTypeSelect value={watch("type")} onChange={(value) => setValue("type", value, { shouldDirty: true })} /><label className="settings-label">Capacity<Input className={error("capacity") ? "has-error" : ""} type="text" {...numericField(register, "capacity", true)} />{error("capacity") && <FieldError error={error("capacity")} />}</label><div className="inline-form-actions"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" loading={formState.isSubmitting}><Settings2 size={15} /> Save configuration</Button></div></form></div>;
+  return <div className="inline-form-card workspace-config-form"><div className="card-heading"><div><h2>Workspace configuration</h2><p className="muted-copy">Update the mapped area without changing its operational maintenance state.</p></div></div><form className="inline-form-grid" onSubmit={handleSubmit(submit)}><label className="settings-label">Workspace name<Input className={error("label") ? "has-error" : ""} {...register("label")} aria-invalid={Boolean(error("label"))} />{error("label") && <FieldError error={error("label")} />}</label><WorkspaceTypeSelect value={watch("type")} onChange={(value) => setValue("type", value, { shouldDirty: true })} /><label className="settings-label">Capacity<Input className={error("capacity") ? "has-error" : ""} type="text" {...numericField(register, "capacity", true)} />{error("capacity") && <FieldError error={error("capacity")} />}</label><div className="inline-form-actions"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" loading={formState.isSubmitting}>Save configuration</Button></div></form></div>;
 }
 
 function ReportMaintenanceForm({ workspace, categories, onCancel, onSave }) {
   const formApi = useForm({ resolver: zodResolver(maintenanceReportSchema), defaultValues: { category: categories.find((category) => category.active)?.name || "", severity: "MEDIUM", title: "", description: "" }, mode: "onBlur" });
-  const { register, handleSubmit, formState } = formApi;
+  const { register, handleSubmit, formState, setValue, watch } = formApi;
   const error = (field) => formState.errors[field]?.message;
-  return <div className="inline-form-card maintenance-action-form"><div className="card-heading"><div><span className="seat-details-label">Maintenance</span><h2>Report Maintenance Issue</h2><p className="muted-copy">Flag this workspace so it is temporarily unavailable until the issue is resolved.</p></div><Wrench size={21} /></div><div className="maintenance-workspace-summary"><span>Workspace</span><strong>{workspace.label}</strong><small>{workspace.type} · {workspace.zone} · Capacity {workspace.capacity ?? "—"}</small></div><form className="inline-form-grid" onSubmit={handleSubmit(async (values) => onSave(values))}><label className="settings-label">Issue category<select className="text-input floating-input" {...register("category")}><option value="">Choose a category</option>{categories.filter((category) => category.active).map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}</select>{error("category") && <FieldError error={error("category")} />}</label><label className="settings-label">Severity<select className="text-input floating-input" {...register("severity")}><option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option><option value="CRITICAL">Critical</option></select>{error("severity") && <FieldError error={error("severity")} />}</label><label className="settings-label">Issue title<Input className={error("title") ? "has-error" : ""} {...register("title")} placeholder="e.g. Air conditioner not cooling" />{error("title") && <FieldError error={error("title")} />}</label><label className="settings-label maintenance-textarea-field">Detailed description<textarea className={`text-input textarea-input${error("description") ? " has-error" : ""}`} {...register("description")} placeholder="Describe what the team observed and when it started." />{error("description") && <FieldError error={error("description")} />}</label><div className="inline-form-actions"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" loading={formState.isSubmitting}><Wrench size={15} /> Log &amp; Flag Workspace</Button></div></form></div>;
+  const severity = watch("severity");
+  return <div className="inline-form-card maintenance-action-form"><div className="card-heading"><div><h2>{workspace.label}</h2><p className="muted-copy">{workspace.type} · {workspace.zone} · Capacity {workspace.capacity ?? "—"}</p></div></div><form className="inline-form-grid" onSubmit={handleSubmit(async (values) => onSave(values))}><SelectField label="Issue category" value={watch("category")} hint={error("category")} searchable searchPlaceholder="Search issue categories..." onChange={(event) => setValue("category", event.target.value, { shouldDirty: true, shouldValidate: true })}><option value="">Choose a category</option>{categories.filter((category) => category.active).map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}</SelectField><SelectField label="Severity" value={severity} hint={error("severity")} renderOption={(option) => <StatusBadge tone={maintenanceSeverityTone(option.value)}>{option.label}</StatusBadge>} onChange={(event) => setValue("severity", event.target.value as MaintenanceSeverity, { shouldDirty: true, shouldValidate: true })}><option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option><option value="CRITICAL">Critical</option></SelectField><label className="settings-label">Issue title<Input className={error("title") ? "has-error" : ""} {...register("title")} placeholder="e.g. Air conditioner not cooling" />{error("title") && <FieldError error={error("title")} />}</label><label className="settings-label maintenance-textarea-field">Detailed description<textarea className={`text-input floating-input textarea-input${error("description") ? " has-error" : ""}`} {...register("description")} placeholder="Describe what the team observed and when it started." />{error("description") && <FieldError error={error("description")} />}</label><div className="inline-form-actions"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" loading={formState.isSubmitting}>Log &amp; Flag Workspace</Button></div></form></div>;
 }
 
 function ResolutionForm({ maintenance, onCancel, onSave }) {
@@ -135,6 +143,7 @@ function MaintenanceDetail({ workspace, activeMaintenance, history, timeline, pe
 export default function WorkspacesPage() {
   const { showToast } = useToast();
   const searchParams = useSearchParams();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const workspacesQuery = useQuery({
     queryKey: queryKeys.workspaces.all,
@@ -233,11 +242,11 @@ export default function WorkspacesPage() {
     const workspaceId = searchParams.get("workspaceId");
     if (workspaceId && workspaces.length) {
       const target = workspaces.find((workspace) => workspace.areaId === workspaceId || workspace.id === workspaceId);
-      if (target) setSelectedWorkspace(target);
+      if (target) router.push("/maintenance");
     }
   }, [searchParams, workspaces]);
 
-  const openMaintenance = (workspace) => setSelectedWorkspace(workspace);
+  const openMaintenance = (_workspace?: any) => router.push("/maintenance");
   const activeRecordFor = (workspace) => getActiveMaintenanceRecord(String(workspace.areaId || workspace.id), maintenanceRecords);
   const refreshAndSelect = (workspaceId: string) => {
     const nextWorkspaces = getWorkspaceRecords();
@@ -257,7 +266,6 @@ export default function WorkspacesPage() {
       errorMessage: "",
     }));
     const nextWorkspace = nextWorkspaces.find((item) => String(item.areaId || item.id) === String(workspaceId));
-    if (nextWorkspace) setSelectedWorkspace(nextWorkspace);
     return nextWorkspace;
   };
 
@@ -318,14 +326,13 @@ export default function WorkspacesPage() {
       setWorkspaceSnapshot(localWorkspaces);
       setMaintenanceRecords(localRecords);
       setReportingWorkspace(null);
-      const updated = refreshAndSelect(reportingWorkspace.areaId || reportingWorkspace.id);
+      refreshAndSelect(reportingWorkspace.areaId || reportingWorkspace.id);
       await refreshOperationalQueries();
       if (result.existing) {
         showToast({ variant: "info", title: "Active maintenance already exists", message: `${reportingWorkspace.label} already has an active maintenance issue.` });
       } else {
         showToast({ variant: "success", title: "Maintenance successfully logged", message: `${reportingWorkspace.label} is now under maintenance.` });
       }
-      if (updated) setSelectedWorkspace(updated);
     } catch (error) {
       showToast({ variant: "error", title: "Maintenance was not logged", message: error?.message || "Unable to save this maintenance issue." });
       throw error;
@@ -383,7 +390,6 @@ export default function WorkspacesPage() {
       queryClient.setQueryData<WorkspacesQuerySnapshot>(queryKeys.workspaces.all, (current) => ({ workspaces: nextWorkspaces, dataSource: current?.dataSource || "supabase", errorMessage: "" }));
       queryClient.setQueryData<MaintenanceRecordsQuerySnapshot>(queryKeys.maintenance.records, (current) => ({ records: nextRecords, dataSource: current?.dataSource || "supabase", errorMessage: "" }));
       queryClient.setQueryData<MaintenanceEventsQuerySnapshot>(queryKeys.maintenance.events, (current) => ({ events: nextEvents, dataSource: current?.dataSource || "supabase", errorMessage: "" }));
-      setSelectedWorkspace(nextWorkspace);
       setResolvingMaintenance(null);
       void refreshOperationalQueries();
       showToast({ variant: "success", title: "Workspace restored successfully", message: `${workspaceName} is available again.` });

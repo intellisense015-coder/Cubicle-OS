@@ -54,7 +54,7 @@ const mutationRequestSchema = z.object({
 }).strict();
 
 const companyColumns = "id,name,status,created_at,updated_at";
-const leadColumns = "id,person_name,contact_number,email,team_size,shift,visit_date,visit_time,message,created_at,visited,workspace_option,os_stage";
+const leadColumns = "id,person_name,contact_number,email,company_name,source,team_size,shift,visit_date,visit_time,message,created_at,visited,workspace_option,os_stage";
 const memberColumns = [
   "id", "lead_id", "member_name", "phone", "email", "cnic", "gender", "vehicle_make", "vehicle_model", "vehicle_variant", "vehicle_color", "vehicle_license_plate", "company_name", "team", "assigned_space",
   "monthly_rent", "security_deposit", "wht_enabled", "wht_rate", "sales_tax_enabled", "sales_tax_rate", "billing_start_date", "due_day", "joined_date", "status",
@@ -537,10 +537,14 @@ async function runMutation(action: string, rawPayload: unknown, client: Supabase
     if (!Number.isInteger(teamSize) || teamSize < 1 || teamSize > 10_000) throw new Error("Invalid mutation payload.");
     const updateAssignedTo = payload.assignedTo !== undefined;
     const assignedTo = updateAssignedTo ? optionalText(payload.assignedTo, 160) : null;
+    const companyName = optionalText(payload.company, 160);
+    const source = text(payload.source, 80) || "Manual";
     const { data, error } = await client.from("leads").insert({
       person_name: text(payload.name, 160, true),
       contact_number: text(payload.phone, 40, true),
       email: emailValue(payload.email, true),
+      company_name: companyName,
+      source,
       team_size: teamSize,
       shift: text(payload.shift, 80) || "Flexible",
       workspace_option: normalizeWorkspaceOption(payload.workspace),

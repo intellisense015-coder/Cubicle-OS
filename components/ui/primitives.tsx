@@ -21,9 +21,9 @@ export function Field({ label, hint, className = "", ...props }: FieldProps) {
 }
 
 type SelectOption = { value: string; label: ReactNode; disabled?: boolean };
-type SelectFieldProps = SelectHTMLAttributes<HTMLSelectElement> & { label: string; hint?: string; searchable?: boolean; searchPlaceholder?: string; placeholder?: ReactNode; multiple?: boolean; selectedValues?: string[]; onMultiChange?: (values: string[]) => void; renderOption?: (option: SelectOption) => ReactNode; children: ReactNode };
+type SelectFieldProps = SelectHTMLAttributes<HTMLSelectElement> & { label: string; hint?: string; searchable?: boolean; searchPlaceholder?: string; placeholder?: ReactNode; multiple?: boolean; selectedValues?: string[]; onMultiChange?: (values: string[]) => void; renderOption?: (option: SelectOption) => ReactNode; optionClassName?: (option: SelectOption) => string; children: ReactNode };
 
-export function SelectField({ label, hint, className = "", children, searchable = false, searchPlaceholder = "Search...", renderOption, ...props }: SelectFieldProps) {
+export function SelectField({ label, hint, className = "", children, searchable = false, searchPlaceholder = "Search...", renderOption, optionClassName, ...props }: SelectFieldProps) {
   const { value, defaultValue, onChange, name, disabled, placeholder, multiple = false, selectedValues = [], onMultiChange, "aria-label": ariaLabel } = props;
   const options = Children.toArray(children).filter(isValidElement).map((child: any) => ({ value: String(child.props.value ?? ""), label: child.props.children, disabled: Boolean(child.props.disabled) }));
   const [internalValue, setInternalValue] = useState(String(defaultValue ?? ""));
@@ -80,7 +80,7 @@ export function SelectField({ label, hint, className = "", children, searchable 
     }
     return option.label;
   };
-  const menu = open && typeof document !== "undefined" ? createPortal(<div ref={menuRef} className="custom-select-menu" style={{ top: position.top, left: position.left, width: position.width }} role="listbox" aria-label={ariaLabel || label} aria-multiselectable={multiple || undefined}>{searchable ? <input className="custom-select-search" autoFocus value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder={searchPlaceholder} aria-label={`Search ${label}`} /> : null}{filteredOptions.length ? filteredOptions.map((option) => { const isSelected = multiple ? selectedValueSet.has(option.value) : selectedValue === option.value; return <button type="button" role="option" aria-selected={isSelected} className={cn("custom-select-option", isSelected && "is-selected")} key={option.value} disabled={option.disabled} onClick={() => selectOption(option.value)}>{renderLabel(option)}<span className="custom-select-check">{isSelected ? <Check size={13} /> : null}</span></button>; }) : <span className="custom-select-empty">No matches found</span>}</div>, document.body) : null;
+  const menu = open && typeof document !== "undefined" ? createPortal(<div ref={menuRef} className="custom-select-menu" style={{ top: position.top, left: position.left, width: position.width }} role="listbox" aria-label={ariaLabel || label} aria-multiselectable={multiple || undefined}>{searchable ? <input className="custom-select-search" autoFocus value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder={searchPlaceholder} aria-label={`Search ${label}`} /> : null}{filteredOptions.length ? filteredOptions.map((option) => { const isSelected = multiple ? selectedValueSet.has(option.value) : selectedValue === option.value; return <button type="button" role="option" aria-selected={isSelected} className={cn("custom-select-option", isSelected && "is-selected", optionClassName?.(option))} key={option.value} disabled={option.disabled} onClick={() => selectOption(option.value)}>{renderLabel(option)}<span className="custom-select-check">{isSelected ? <Check size={13} /> : null}</span></button>; }) : <span className="custom-select-empty">No matches found</span>}</div>, document.body) : null;
 
   const triggerValue = multiple ? (selectedValues.length ? `${selectedValues.length} selected` : placeholder || "Select options") : (selected ? renderLabel(selected) : renderLabel(options[0] || { value: "", label: placeholder || "Select an option" }));
   return <label className="modal-field"><span className="modal-field-label">{label}</span><button ref={triggerRef} type="button" className={cn("custom-select-trigger", className, hint && "has-error")} onClick={() => { setOpen((current) => !current); requestAnimationFrame(updatePosition); }} aria-expanded={open} aria-haspopup="listbox" aria-label={ariaLabel || label} disabled={disabled}>{triggerValue}<ChevronDown size={14} className={cn("custom-select-chevron", open && "is-open")} /></button>{menu}<span className={hint ? "modal-field-hint" : "modal-field-hint modal-field-hint-empty"}>{hint || " "}</span></label>;
@@ -195,10 +195,15 @@ export function TimePickerField({ label, hint, value = "", min, disabled, onChan
   const [position, setPosition] = useState({ top: 0, left: 0, width: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const options = Array.from({ length: 96 }, (_, index) => `${padPickerValue(Math.floor(index / 4))}:${padPickerValue((index % 4) * 15)}`);
-  if (value && !options.includes(value)) options.push(value);
+  const options = Array.from({ length: 96 }, (_, index) => `${padPickerValue(Math.floor(index / 4))}:${padPickerValue((index % 4) * 15)}`)
+    .filter((option) => !min || option >= min);
+  if (value && (!min || value >= min) && !options.includes(value)) options.push(value);
   if (min && !options.includes(min)) options.push(min);
   options.sort();
+
+  useEffect(() => {
+    if (min && value && value < min) onChange?.("");
+  }, [min, value]);
 
   const updatePosition = () => {
     if (!triggerRef.current) return;

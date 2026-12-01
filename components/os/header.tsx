@@ -6,7 +6,6 @@ import { useTheme } from "@/components/theme-provider";
 import {
   Search,
   Bell,
-  LayoutGrid,
   GitBranch,
   ChevronDown,
   ChevronRight,
@@ -17,7 +16,6 @@ import {
   Menu,
   Check,
   CalendarDays,
-  PlusCircle,
   Users,
   ReceiptText,
   LayoutDashboard,
@@ -67,7 +65,7 @@ export interface DashboardHeaderProps {
   pendingBalanceCount?: number;
 }
 
-type OpenDropdown = "branch" | "notifications" | "quick" | "profile" | null;
+type OpenDropdown = "branch" | "notifications" | "profile" | null;
 
 // ==========================================
 // Default Mock Data
@@ -120,13 +118,6 @@ function buildGlobalSearchIndex(): SearchResultItem[] {
   addRecords("approvals", "Approval", "/approvals", ShieldCheck, (item) => item.title || item.type, (item) => [item.type, item.requestedBy, item.status, item.risk]);
   return [...DEFAULT_SEARCH_MODULES, ...records];
 }
-
-const QUICK_ACTIONS = [
-  { label: "Add lead", description: "Capture a new workspace enquiry", href: "/leads", icon: PlusCircle },
-  { label: "Add member", description: "Create a member or company record", href: "/members", icon: Users },
-  { label: "Schedule visit", description: "Review and plan upcoming visits", href: "/visits", icon: CalendarDays },
-  { label: "Open invoices", description: "Review issued workspace invoices", href: "/invoices", icon: ReceiptText },
-];
 
 // Helper: dynamic time greeting
 function getGreeting() {
@@ -372,7 +363,7 @@ export function OsHeader({
           )}
         </div>
 
-        {/* Right: Actions, Branch Switcher, Quick Actions, Profile */}
+        {/* Right: Actions, Branch Switcher, Profile */}
         <div className="header-actions">
           {/* Mobile Search Icon Trigger */}
           <button
@@ -511,47 +502,6 @@ export function OsHeader({
             )}
           </div>
 
-          {/* Quick Actions Dropdown */}
-          <div className="dropdown-anchor quick-action-wrapper">
-            <button
-              type="button"
-              onClick={() => toggleDropdown("quick")}
-              className={`quick-action-trigger-btn ${openDropdown === "quick" ? "is-active" : ""}`}
-            >
-              <LayoutGrid size={14} />
-              <span className="quick-action-text">Quick Actions</span>
-            </button>
-
-            {openDropdown === "quick" && (
-              <div className="header-dropdown-card quick-popover">
-                <div className="quick-grid">
-                  {QUICK_ACTIONS.map((action) => {
-                    const Icon = action.icon;
-                    return (
-                      <button
-                        key={action.href}
-                        type="button"
-                        onClick={() => {
-                          onNavigate?.(action.href);
-                          setOpenDropdown(null);
-                        }}
-                        className="quick-card-btn"
-                      >
-                        <span className="quick-icon-box">
-                          <Icon size={16} />
-                        </span>
-                        <div className="quick-card-info">
-                          <span className="quick-card-title">{action.label}</span>
-                          <span className="quick-card-desc">{action.description}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
           {/* Profile Dropdown */}
           <div className="dropdown-anchor">
             <button
@@ -560,13 +510,17 @@ export function OsHeader({
               className="user-avatar-btn"
               aria-label="User account menu"
             >
-              {initials}
+              <img src="/avatar.png" alt="" aria-hidden="true" className="header-user-avatar-image" />
+              <span className="sr-only">{initials}</span>
             </button>
 
             {openDropdown === "profile" && (
               <div className="header-dropdown-card profile-popover">
                 <div className="profile-user-summary">
-                  <div className="user-big-avatar">{initials}</div>
+                  <div className="user-big-avatar">
+                    <img src="/avatar.png" alt="" aria-hidden="true" className="profile-user-avatar-image" />
+                    <span className="sr-only">{initials}</span>
+                  </div>
                   <div className="user-details">
                     <span className="user-full-name">{userName}</span>
                     <span className="user-role-badge">{userRole}</span>
@@ -1035,17 +989,27 @@ export function OsHeader({
           height: 36px;
           border-radius: 50%;
           border: none;
-          background: var(--brand);
+          overflow: hidden;
+          background: transparent;
           color: var(--on-brand);
           font-size: 11.5px;
           font-weight: 500;
           cursor: pointer;
-          box-shadow: 0 4px 12px rgba(0, 76, 57, 0.3);
+          box-shadow: none;
           transition: transform 0.2s ease;
         }
 
         .user-avatar-btn:hover {
           transform: scale(1.05);
+        }
+
+        .header-user-avatar-image {
+          display: block;
+          width: 100%;
+          height: 100%;
+          border-radius: inherit;
+          object-fit: cover;
+          transform: scale(3);
         }
 
         /* Dropdown Cards Generic */
@@ -1322,7 +1286,7 @@ export function OsHeader({
           padding: 8px;
           background: var(--paper);
           border-color: var(--line);
-          box-shadow: 0 24px 60px var(--card-shadow);
+          box-shadow: none;
         }
 
         .profile-user-summary {
@@ -1339,12 +1303,22 @@ export function OsHeader({
           width: 32px;
           height: 32px;
           border-radius: 10px;
-          background: var(--brand);
+          overflow: hidden;
+          background: transparent;
           color: var(--on-brand);
           display: grid;
           place-items: center;
           font-size: 12px;
           font-weight: 500;
+        }
+
+        .profile-user-avatar-image {
+          display: block;
+          width: 100%;
+          height: 100%;
+          border-radius: inherit;
+          object-fit: cover;
+          transform: scale(2.7);
         }
 
         .user-details {
@@ -1472,7 +1446,7 @@ export function OsHeader({
         .notif-badge { min-width: 14px; height: 14px; padding: 0 3px; font-size: 6px; }
         .quick-action-trigger-btn { height: 36px; border-radius: 12px; font-size: 10px; }
         .quick-action-text { font-size: 10px; }
-        .user-avatar-btn { width: 32px; height: 32px; border-radius: 9999px; font-size: 7px; font-weight: 700; }
+        .user-avatar-btn { width: 42px; height: 42px; border-radius: 9999px; font-size: 7px; font-weight: 700; }
         @media (min-width: 768px) {
           .solexa-header { padding-left: 20px; padding-right: 20px; }
           .header-search-wrap { flex: 0 1 260px; width: 260px; }
@@ -1482,7 +1456,7 @@ export function OsHeader({
           .header-page-title { font-size: 14px; }
           .header-search-wrap { flex: 0 1 310px; width: 310px; max-width: 310px; margin: 0 auto; }
           .search-input { font-size: 10px; }
-          .user-avatar-btn { width: 32px; height: 32px; }
+          .user-avatar-btn { width: 42px; height: 42px; }
         }
         @media (min-width: 1280px) {
           .header-search-wrap { flex-basis: 360px; width: 360px; max-width: 360px; }
@@ -1564,7 +1538,7 @@ export function OsHeader({
           .branch-switcher-wrapper { display: none; }
           .quick-action-text { display: none; }
           .quick-action-trigger-btn { width: 36px; padding: 0; }
-          .user-avatar-btn { width: 32px; height: 32px; }
+          .user-avatar-btn { width: 42px; height: 42px; }
         }
       `}</style>
     </>

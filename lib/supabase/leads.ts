@@ -8,6 +8,8 @@ export type SupabaseLeadRow = {
   person_name: string;
   contact_number: string;
   email: string;
+  company_name: string | null;
+  source: string | null;
   team_size: number;
   shift: string;
   visit_date: string | null;
@@ -42,7 +44,7 @@ export type SupabaseLeadJourneyRow = {
   recordings?: SupabaseLeadJourneyRecordingRow[];
 };
 
-const leadColumns = "id,person_name,contact_number,email,team_size,shift,visit_date,visit_time,message,created_at,visited,workspace_option,os_stage";
+const leadColumns = "id,person_name,contact_number,email,company_name,source,team_size,shift,visit_date,visit_time,message,created_at,visited,workspace_option,os_stage";
 
 const workspaceOptionByLabel: Record<string, string> = {
   "private office": "private-office",
@@ -99,11 +101,11 @@ export function mapSupabaseLeadToOsLead(
     name: row.person_name,
     phone: row.contact_number,
     email: row.email,
-    company: "",
+    company: row.company_name || "",
     team: `${teamSize} ${teamSize === 1 ? "person" : "people"}`,
     teamSize,
     shift: row.shift,
-    source: "Website",
+    source: row.source || "Manual",
     stage,
     osStage: row.os_stage || null,
     nextFollowUp: visitDate ? `${visitDate}${visitTime ? ` · ${visitTime}` : ""}` : "Not scheduled",
@@ -212,6 +214,8 @@ export async function createSupabaseLead(input: {
   name: string;
   phone: string;
   email: string;
+  company?: string;
+  source?: string;
   team: string;
   shift: string;
   workspace?: string;
@@ -224,6 +228,8 @@ export async function createSupabaseLead(input: {
     name: input.name.trim(),
     phone: input.phone.trim(),
     email: input.email.trim().toLowerCase(),
+    company: input.company?.trim() || "",
+    source: input.source?.trim() || "Manual",
     team: input.team.trim(),
     shift: input.shift.trim() || "Flexible",
     workspace: input.workspace,

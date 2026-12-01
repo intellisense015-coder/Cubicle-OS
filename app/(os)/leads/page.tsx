@@ -8,9 +8,10 @@ import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { motion } from "motion/react";
-import { CalendarClock, CirclePlus, Download, Eye, History, LoaderCircle, Pencil, Search, SlidersHorizontal, UsersRound } from "lucide-react";
+import { CalendarClock, CirclePlus, Download, Eye, History, LoaderCircle, Pencil, Search, SlidersHorizontal, Upload, UsersRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { MailboxFullState } from "@/components/ui/mailbox-full-state";
 import { DataTable } from "@/components/ui/table";
 import { TableActionMenu } from "@/components/ui/table-action-menu";
 import { Dialog } from "@/components/ui/dialog";
@@ -30,6 +31,7 @@ import { createSupabaseLead, mapSupabaseLeadToOsLead, parseTeamSize, updateSupab
 import { useHasPermission } from "@/lib/access-control";
 import { queryKeys } from "@/lib/query-keys";
 import { fetchLeadsSnapshot, type LeadsQuerySnapshot } from "@/lib/lead-query";
+import { fetchCompaniesSnapshot } from "@/lib/company-query";
 import { fetchEmployeesSnapshot, isAssignableEmployee } from "@/lib/employee-query";
 import { scheduleLeadVisit } from "@/lib/visit-scheduling";
 import { uploadSupabaseLeadRecording } from "@/lib/supabase/lead-recordings";
@@ -206,6 +208,40 @@ function leadsCsv(leads) {
   return [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 
+function parseCsvRows(value) {
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  const text = String(value || "").replace(/^\uFEFF/, "");
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    const nextCharacter = text[index + 1];
+    if (character === '"' && quoted && nextCharacter === '"') {
+      cell += '"';
+      index += 1;
+    } else if (character === '"') {
+      quoted = !quoted;
+    } else if (character === "," && !quoted) {
+      row.push(cell.trim());
+      cell = "";
+    } else if ((character === "\n" || character === "\r") && !quoted) {
+      if (character === "\r" && nextCharacter === "\n") index += 1;
+      row.push(cell.trim());
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += character;
+    }
+  }
+  if (cell || row.length) {
+    row.push(cell.trim());
+    if (row.some(Boolean)) rows.push(row);
+  }
+  return rows;
+}
+
 // TITLE: LEAD ASSIGNMENT OPTIONS
 function getAssignableEmployeeNames(employees: any[] = []) {
   const assignableEmployees = (Array.isArray(employees) ? employees : [])
@@ -221,8 +257,8 @@ function getLeadAssignmentOptions(employees: any[] = []) {
 
 // TITLE: LEAD FORM
 function LeadForm({ onCancel, onSave, assignmentOptions = ["Only me"] }) {
-  const sourceOptions = ["Website", "Referral", "Instagram", "Walk-in", "Google Ads", "Social media"];
-  const formApi = useForm({ resolver: zodResolver(leadSchema), defaultValues: { name: "", email: "", phone: "", company: "", team: "1 person", shift: "morning", workspace: "", source: "Website", assignedTo: "Only me" }, mode: "onBlur" });
+  const sourceOptions = ["Manual", "Website", "Referral", "Instagram", "Walk-in", "Google Ads", "Social media"];
+  const formApi = useForm({ resolver: zodResolver(leadSchema), defaultValues: { name: "", email: "", phone: "", company: "", team: "1 person", shift: "morning", workspace: "", source: "Manual", assignedTo: "Only me" }, mode: "onBlur" });
   const { register, handleSubmit, setError, setValue, watch, formState } = formApi;
   const onSubmit = async (form) => {
     if (!parseTeamSize(form.team)) {
@@ -253,7 +289,13 @@ function leadStageTone(stage) {
 
 function LeadActionMenu({ lead, onOpen, onEdit, canEdit, onJourneyStart, journeyLoadingId }) {
   const normalizedStage = normalizeLeadStage(lead.stage);
-  return <TableActionMenu ariaLabel={`Actions for ${lead.name}`} items={[{ label: "Journey", icon: journeyLoadingId === lead.id ? <LoaderCircle size={15} className="animate-spin" /> : <History size={15} />, href: `/leads/${lead.id}`, onSelect: () => onJourneyStart(lead.id), keepOpen: true, disabled: journeyLoadingId === lead.id }, { label: ["Follow-up due", "Quote Sent", "Visit scheduled"].includes(normalizedStage) ? "Log follow-up" : "Open", icon: <Eye size={15} />, onSelect: () => onOpen(lead) }, ...(canEdit ? [{ label: "Edit contact details", icon: <Pencil size={15} />, onSelect: () => onEdit(lead) }] : [])]} />;
+  const isLost = normalizedStage === "Not interested";
+  const items: any[] = [{ label: "Journey", icon: journeyLoadingId === lead.id ? <LoaderCircle size={15} className="animate-spin" /> : <History size={15} />, href: `/leads/${lead.id}`, onSelect: () => onJourneyStart(lead.id), keepOpen: true, disabled: journeyLoadingId === lead.id }];
+  if (!isLost) {
+    items.push({ label: ["Follow-up due", "Quote Sent", "Visit scheduled"].includes(normalizedStage) ? "Log follow-up" : "Open", icon: <Eye size={15} />, onSelect: () => onOpen(lead) });
+    if (canEdit) items.push({ label: "Edit contact details", icon: <Pencil size={15} />, onSelect: () => onEdit(lead) });
+  }
+  return <TableActionMenu ariaLabel={`Actions for ${lead.name}`} items={items} />;
 }
 
 function createLeadColumns(onOpen, onEdit, canEdit, onJourneyStart, journeyLoadingId) {
@@ -319,7 +361,7 @@ function LeadDetail({ lead, onUpdate, onLogFollowUp, availableEmployees = [], ca
   const save = (values) => onUpdate({ ...lead, stage: values.stage, workspace: values.workspace, lostReason: values.stage === "Not interested" ? values.lostReason : "", lostMonthlyValue: values.stage === "Not interested" ? values.lostMonthlyValue : null, nextFollowUp: hasPendingFollowUp ? lead.nextFollowUp : (values.followUp ? (values.followUpTime ? `${values.followUp} · ${values.followUpTime}` : values.followUp) : "Not scheduled"), assignedTo: values.employee });
   const leadSubtitle = lead.company ? `${lead.company} · ${lead.email}` : lead.email;
   if (!canEdit) return <div className="inline-form-card lead-create-form lead-detail-editor"><div className="card-heading"><div><h2>{lead.name}</h2><p className="muted-copy">{leadSubtitle}</p></div></div><div className="ledger-summary"><div><span>Stage</span><strong>{lead.stage}</strong></div><div><span>Interactions</span><strong>{lead.journey.length}</strong></div><div><span>Next follow-up</span><strong>{lead.nextFollowUp || "Not scheduled"}</strong></div></div><div className="inline-form-actions"><span className="read-only-label">View only</span></div></div>;
-  return <motion.form className="inline-form-card lead-create-form lead-detail-editor" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} onSubmit={handleSubmit(save)}><div className="card-heading"><div><h2>{lead.name}</h2><p className="muted-copy">{leadSubtitle}</p></div></div><div className="ledger-summary"><div><span>Stage</span><strong>{lead.stage}</strong></div><div><span>Interactions</span><strong>{lead.journey.length}</strong></div></div><div className="inline-form-grid"><SelectField label="Lead status" value={watch("stage")} hint={error("stage")} renderOption={(option) => <StatusBadge tone={leadStageTone(option.value)}>{option.label}</StatusBadge>} onChange={(event) => setValue("stage", event.target.value, { shouldDirty: true, shouldValidate: true })}>{leadStages.map((stage) => <option value={stage} key={stage}>{stage}</option>)}</SelectField><SelectField label="Workspace" value={watch("workspace")} hint={error("workspace")} onChange={(event) => setValue("workspace", event.target.value, { shouldDirty: true, shouldValidate: true })}><option value="">Select a workspace</option>{leadWorkspaceOptions.map((type) => <option value={type} key={type}>{type}</option>)}</SelectField>{watch("stage") === "Not interested" ? <><LostReasonSelect value={watch("lostReason")} hint={error("lostReason")} onChange={(value) => setValue("lostReason", value, { shouldDirty: true, shouldValidate: true })} /><label className="settings-label"><span>Estimated monthly loss</span><Input type="number" min="0.01" step="0.01" placeholder="e.g. 40000" {...formApi.register("lostMonthlyValue")} />{error("lostMonthlyValue") && <span className="lead-form-error">{error("lostMonthlyValue")}</span>}</label></> : null}<DatePickerField label="Next follow-up date" value={watch("followUp")} min={today} disabled={hasPendingFollowUp || isTerminal} hint={error("followUp")} onChange={(value) => setValue("followUp", value, { shouldDirty: true, shouldValidate: true })} /><TimePickerField label="Next follow-up time" value={watch("followUpTime")} min={watch("followUp") === today ? currentTime : undefined} disabled={hasPendingFollowUp || isTerminal} hint={error("followUpTime")} onChange={(value) => setValue("followUpTime", value, { shouldDirty: true, shouldValidate: true })} /><SelectField label="Assigned employee" value={watch("employee")} hint={error("employee")} onChange={(event) => setValue("employee", event.target.value, { shouldDirty: true, shouldValidate: true })}><option value="Unassigned">Unassigned</option>{employees.map((option) => <option value={option} key={option}>{option}</option>)}</SelectField></div>{hasPendingFollowUp ? <p className="lead-form-info">A follow-up is already scheduled. Log it before scheduling another.</p> : null}{isTerminal ? <p className="lead-form-info">This lead is closed and cannot receive another follow-up.</p> : null}<div className="inline-form-actions">{!isTerminal ? <Button type="button" variant="ghost" onClick={onLogFollowUp}><CalendarClock size={15} /> Log follow-up</Button> : null}<Button type="submit" variant="brand" loading={formState.isSubmitting}>Save lead update</Button></div></motion.form>;
+  return <motion.form className="inline-form-card lead-create-form lead-detail-editor" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} onSubmit={handleSubmit(save)}><div className="card-heading"><div><h2>{lead.name}</h2><p className="muted-copy">{leadSubtitle}</p></div></div><div className="ledger-summary"><div><span>Stage</span><strong>{lead.stage}</strong></div><div><span>Interactions</span><strong>{lead.journey.length}</strong></div></div><div className="inline-form-grid"><SelectField label="Lead status" value={watch("stage")} hint={error("stage")} renderOption={(option) => <StatusBadge tone={leadStageTone(option.value)}>{option.label}</StatusBadge>} onChange={(event) => setValue("stage", event.target.value, { shouldDirty: true, shouldValidate: true })}>{leadStages.map((stage) => <option value={stage} key={stage}>{stage}</option>)}</SelectField><SelectField label="Workspace" value={watch("workspace")} hint={error("workspace")} onChange={(event) => setValue("workspace", event.target.value, { shouldDirty: true, shouldValidate: true })}><option value="">Select a workspace</option>{leadWorkspaceOptions.map((type) => <option value={type} key={type}>{type}</option>)}</SelectField>{watch("stage") === "Not interested" ? <><LostReasonSelect value={watch("lostReason")} hint={error("lostReason")} onChange={(value) => setValue("lostReason", value, { shouldDirty: true, shouldValidate: true })} /><label className="settings-label"><span>Estimated Loss</span><Input type="number" min="0.01" step="0.01" placeholder="e.g. 40000" {...formApi.register("lostMonthlyValue")} />{error("lostMonthlyValue") && <span className="lead-form-error">{error("lostMonthlyValue")}</span>}</label></> : null}<DatePickerField label="Next follow-up date" value={watch("followUp")} min={today} disabled={hasPendingFollowUp || isTerminal} hint={error("followUp")} onChange={(value) => setValue("followUp", value, { shouldDirty: true, shouldValidate: true })} /><TimePickerField label="Next follow-up time" value={watch("followUpTime")} min={watch("followUp") === today ? currentTime : undefined} disabled={hasPendingFollowUp || isTerminal} hint={error("followUpTime")} onChange={(value) => setValue("followUpTime", value, { shouldDirty: true, shouldValidate: true })} /><SelectField label="Assigned employee" value={watch("employee")} hint={error("employee")} onChange={(event) => setValue("employee", event.target.value, { shouldDirty: true, shouldValidate: true })}><option value="Unassigned">Unassigned</option>{employees.map((option) => <option value={option} key={option}>{option}</option>)}</SelectField></div>{hasPendingFollowUp ? <p className="lead-form-info">A follow-up is already scheduled. Log it before scheduling another.</p> : null}{isTerminal ? <p className="lead-form-info">This lead is closed and cannot receive another follow-up.</p> : null}<div className="inline-form-actions">{!isTerminal ? <Button type="button" variant="ghost" onClick={onLogFollowUp}><CalendarClock size={15} /> Log follow-up</Button> : null}<Button type="submit" variant="brand" loading={formState.isSubmitting}>Save lead update</Button></div></motion.form>;
 }
 
 // TITLE: LEADS PAGE
@@ -350,6 +392,7 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
   const [loadError, setLoadError] = useState("");
   const [journeyLoadingId, setJourneyLoadingId] = useState<string | null>(null);
   const connectionErrorShown = useRef(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const leadsQuery = useQuery({
     queryKey: queryKeys.leads.all,
@@ -363,6 +406,13 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
   const employeesQuery = useQuery({
     queryKey: queryKeys.employees.all,
     queryFn: fetchEmployeesSnapshot,
+    enabled: canView,
+    refetchInterval: 15 * 60_000,
+  });
+
+  const companiesQuery = useQuery({
+    queryKey: queryKeys.companies.all,
+    queryFn: fetchCompaniesSnapshot,
     enabled: canView,
     refetchInterval: 15 * 60_000,
   });
@@ -404,6 +454,11 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
   };
   const openLead = (lead) => {
     const normalizedLead = { ...lead, stage: normalizeLeadStage(lead.stage, lead) };
+    if (normalizedLead.stage === "Not interested") {
+      setSelected(null);
+      setFollowUpLead(null);
+      return;
+    }
     if (["Follow-up due", "Quote Sent", "Visit scheduled"].includes(normalizedLead.stage)) {
       setSelected(null);
       if (canWrite) {
@@ -573,7 +628,16 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
     const teamSize = Number(lead.teamSize) || parseTeamSize(lead.team) || 0;
     const matchesTeamSize = !appliedFilters.teamSize || (appliedFilters.teamSize === "20+" ? teamSize >= 20 : teamSize === Number(appliedFilters.teamSize));
     return (!normalizedQuery || searchable.includes(normalizedQuery)) && (!appliedFilters.stage || lead.stage === appliedFilters.stage) && (!appliedFilters.company || lead.company === appliedFilters.company) && (!appliedFilters.assignedTo || lead.assignedTo === appliedFilters.assignedTo) && matchesTeamSize && (!appliedFilters.dateFrom || createdDate >= appliedFilters.dateFrom) && (!appliedFilters.dateTo || createdDate <= appliedFilters.dateTo);
-  }).sort((a, b) => Number(b.stage === "Follow-up due") - Number(a.stage === "Follow-up due"));
+  }).sort((a, b) => {
+    const aStage = normalizeLeadStage(a.stage, a);
+    const bStage = normalizeLeadStage(b.stage, b);
+    const stageRank = (stage) => stage === "Converted" ? 2 : stage === "Not interested" ? 1 : 0;
+    const aRank = stageRank(aStage);
+    const bRank = stageRank(bStage);
+
+    if (aRank !== bRank) return aRank - bRank;
+    return Number(bStage === "Follow-up due") - Number(aStage === "Follow-up due");
+  });
 
   const isFollowUpsView = view === "follow-ups";
   const isActivityView = view === "activity";
@@ -621,6 +685,53 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
     URL.revokeObjectURL(url);
     showToast({ variant: "success", title: "Leads exported", message: `${leadRowsForView.length} lead ${leadRowsForView.length === 1 ? "record" : "records"} downloaded as CSV.` });
   };
+  const importLeads = async (event) => {
+    const input = event.target;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (!canWrite) {
+      showToast({ variant: "error", title: "View-only access", message: "Your account cannot import leads." });
+      return;
+    }
+    try {
+      const rows = parseCsvRows(await file.text());
+      const [headers, ...dataRows] = rows;
+      const headerIndex = new Map<string, number>((headers || []).map((header, index) => [String(header).trim().toLowerCase(), index] as [string, number]));
+      const getValue = (row, label) => row[headerIndex.get(label)] || "";
+      const imported = [];
+      for (const row of dataRows) {
+        const name = getValue(row, "lead name").trim();
+        if (!name) continue;
+        const lead = {
+          name,
+          email: normalizeEmail(getValue(row, "email")),
+          phone: getValue(row, "phone").trim(),
+          company: getValue(row, "company").trim(),
+          team: getValue(row, "team size").trim() || "1 person",
+          shift: "morning",
+          workspace: getValue(row, "workspace").trim(),
+          source: "Imported",
+          assignedTo: getValue(row, "assigned to").trim() || "Only me",
+        };
+        const saved = await createSupabaseLead(lead);
+        imported.push({ ...mapSupabaseLeadToOsLead(saved), ...lead, id: saved.id, backend: "supabase", journey: [] });
+      }
+      if (!imported.length) throw new Error("The CSV did not contain any rows with a Lead name.");
+      persist([...imported, ...leads]);
+      showToast({ variant: "success", title: "Leads imported", message: `${imported.length} lead ${imported.length === 1 ? "record was" : "records were"} imported successfully.` });
+    } catch (error) {
+      showToast({ variant: "error", title: "Leads were not imported", message: error?.message || "Please use a CSV exported from the leads page." });
+    }
+  };
 
-  return <motion.div className="module-content" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}><div className="module-header"><div><h1>{pageTitle}</h1><p className="muted-copy">{pageDescription} {dataSource === "supabase" ? "Connected." : dataSource === "demo" ? "Showing cached demo data." : "Loading…"}</p>{loadError ? <p className="lead-form-error">{loadError}</p> : null}</div>{!isActivityView ? <Button onClick={exportLeads} disabled={!leadRowsForView.length}><Download size={16} /> Export leads</Button> : null}</div><section className="stat-grid module-stats leads-kpi-grid"><KpiCard icon={<UsersRound size={18} />} label={isActivityView ? "Leads with activity" : isFollowUpsView ? "Open follow-ups" : "New leads"} value={isActivityView ? activityLeadCount : isFollowUpsView ? leadRowsForView.length : leads.filter((lead) => lead.stage === "New lead").length} detail={isActivityView ? "Leads with recorded activity" : isFollowUpsView ? "Scheduled or due actions" : dataSource === "supabase" ? "Live pipeline data" : "Cached pipeline"} /><KpiCard icon={<CalendarClock size={18} />} label={isActivityView ? "Activities" : isFollowUpsView ? "Due now" : "Follow-ups due"} value={isActivityView ? activityRows.length : isFollowUpsView ? leadRowsForView.filter((lead) => normalizeLeadStage(lead.stage, lead) === "Follow-up due").length : leads.filter((lead) => lead.stage === "Follow-up due").length} detail={isActivityView ? "Interactions and follow-ups" : isFollowUpsView ? "Needs attention" : "Review next actions"} /></section><div className="leads-toolbar page-search-row"><div className="header-search-wrap page-search-wrap"><Search size={14} className="search-leading-icon" /><input type="text" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search" aria-label={`Search ${isActivityView ? "lead activity" : "leads"}`} className="search-input" /><div className="search-kbd-pill"><span>Ctrl K</span></div></div><div className="leads-toolbar-actions"><Button variant="ghost" onClick={() => { setFilters(appliedFilters); setShowFilters(true); }}><SlidersHorizontal size={14} /> Filter</Button>{!isFollowUpsView && !isActivityView ? canWrite ? <Button onClick={() => setShowForm(true)}><CirclePlus size={16} /> Add lead</Button> : <span className="read-only-label">View only</span> : null}</div></div>{isActivityView ? <DataTable title="Activity timeline" subtitle="Interactions and follow-ups will appear here." columns={createLeadActivityColumns()} data={activityRows} emptyMessage="No lead activity yet." emptySubtitle="Interactions and follow-ups will appear here." /> : <DataTable title={isFollowUpsView ? "Follow-up queue" : "Lead pipeline"} subtitle={isFollowUpsView ? "Scheduled lead actions will appear here." : "Leads will appear here when they are added."} columns={createLeadColumns(openLeadAction, openLeadContactEdit, canWrite, startJourneyNavigation, journeyLoadingId)} data={leadRowsForView} onRowClick={openLead} emptyMessage={isFollowUpsView ? "No follow-ups scheduled." : "No leads yet."} emptySubtitle={isFollowUpsView ? "Scheduled lead actions will appear here." : "Leads will appear here when they are added."} />}<Dialog open={showFilters} onClose={discardFilterChanges} ariaLabel="Filter leads"><div className="inline-form-card lead-filter-panel"><div className="card-heading"><div><h2>Filter leads</h2><p className="muted-copy">Filter the lead pipeline by stage, company, team size or assigned employee.</p></div></div><div className="inline-form-grid"><LeadFilterSelect label="Lead stage" value={filters.stage} options={stages} emptyLabel="All stages" onChange={(stage) => setFilters((current) => ({ ...current, stage }))} /><LeadFilterSelect label="Company" value={filters.company} options={companies} emptyLabel="All companies" onChange={(company) => setFilters((current) => ({ ...current, company }))} /><LeadFilterSelect label="Assigned to" value={filters.assignedTo} options={getAssignableEmployeeNames(employees)} emptyLabel="All employees" onChange={(assignedTo) => setFilters((current) => ({ ...current, assignedTo }))} /><LeadFilterSelect label="Team size" value={filters.teamSize} options={teamSizes} emptyLabel="All team sizes" onChange={(teamSize) => setFilters((current) => ({ ...current, teamSize }))} /><DatePickerField label="From date" value={filters.dateFrom} onChange={(dateFrom) => setFilters((current) => ({ ...current, dateFrom }))} /><DatePickerField label="To date" value={filters.dateTo} onChange={(dateTo) => setFilters((current) => ({ ...current, dateTo }))} /></div><div className="inline-form-actions"><Button variant="ghost" onClick={() => setFilters({ stage: "", company: "", assignedTo: "", teamSize: "", dateFrom: "", dateTo: "" })}>Clear</Button><Button onClick={applyFilters}>Apply filters</Button></div></div></Dialog><Dialog open={showForm} onClose={() => setShowForm(false)} ariaLabel="Add lead"><LeadForm assignmentOptions={assignmentOptions} onCancel={() => setShowForm(false)} onSave={addLead} /></Dialog><Dialog open={Boolean(selected)} onClose={() => setSelected(null)} ariaLabel="Lead details">{selected ? <LeadDetail availableEmployees={employees} canEdit={canWrite} lead={selected} onUpdate={updateLead} onLogFollowUp={() => setFollowUpLead(selected)} /> : null}</Dialog><Dialog open={Boolean(contactEditLead)} onClose={() => setContactEditLead(null)} ariaLabel="Edit lead contact details">{contactEditLead ? <LeadContactEdit lead={contactEditLead} onCancel={() => setContactEditLead(null)} onSave={updateLeadContacts} /> : null}</Dialog><Dialog open={Boolean(followUpLead) && canWrite} onClose={() => setFollowUpLead(null)} ariaLabel="Log follow-up">{followUpLead ? <LeadFollowUpForm lead={followUpLead} canScheduleVisit={canWriteVisits} onCancel={() => setFollowUpLead(null)} onSave={saveFollowUp} /> : null}</Dialog></motion.div>;
+  const hasCompanies = Boolean(companiesQuery.data?.companies?.length);
+  const companiesLoaded = Boolean(companiesQuery.data);
+  const companiesLoadError = companiesQuery.data?.errorMessage;
+
+  if (companiesLoaded && !companiesLoadError && !hasCompanies) {
+    return <motion.div className="module-content leads-empty-page" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}><MailboxFullState imageUrl="/empty-state-illustration.png" title="No companies yet" description="Add a company before managing lead records, or import your leads to continue." primaryAction={{ text: "Import leads", onClick: () => importInputRef.current?.click() }} secondaryAction={{ text: "Companies", onClick: () => router.push("/companies") }} /><input ref={importInputRef} className="leads-import-input" type="file" accept=".csv,text/csv" onChange={importLeads} /></motion.div>;
+  }
+
+  return <motion.div className="module-content" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}><div className="module-header"><div><h1>{pageTitle}</h1><p className="muted-copy">{pageDescription} {dataSource === "supabase" ? "Connected." : dataSource === "demo" ? "Showing cached demo data." : "Loading…"}</p>{loadError ? <p className="lead-form-error">{loadError}</p> : null}</div><div className="leads-header-actions">{!isActivityView && canWrite ? <><input ref={importInputRef} className="leads-import-input" type="file" accept=".csv,text/csv" onChange={importLeads} /><Button className="leads-action-button" onClick={() => importInputRef.current?.click()}><Upload size={16} /> Import leads</Button></> : null}<Button className="leads-action-button" variant="ghost" onClick={() => { setFilters(appliedFilters); setShowFilters(true); }}><SlidersHorizontal size={14} /> Filter</Button>{!isFollowUpsView && !isActivityView ? canWrite ? <Button className="leads-action-button" onClick={() => setShowForm(true)}><CirclePlus size={16} /> Add lead</Button> : <span className="read-only-label">View only</span> : null}{!isActivityView ? <Button className="leads-action-button" onClick={exportLeads} disabled={!leadRowsForView.length}><Download size={16} /> Export leads</Button> : null}</div></div><section className="stat-grid module-stats leads-kpi-grid"><KpiCard icon={<UsersRound size={18} />} label={isActivityView ? "Leads with activity" : isFollowUpsView ? "Open follow-ups" : "New leads"} value={isActivityView ? activityLeadCount : isFollowUpsView ? leadRowsForView.length : leads.filter((lead) => lead.stage === "New lead").length} detail={isActivityView ? "Leads with recorded activity" : isFollowUpsView ? "Scheduled or due actions" : dataSource === "supabase" ? "Live pipeline data" : "Cached pipeline"} /><KpiCard icon={<CalendarClock size={18} />} label={isActivityView ? "Activities" : isFollowUpsView ? "Due now" : "Follow-ups due"} value={isActivityView ? activityRows.length : isFollowUpsView ? leadRowsForView.filter((lead) => normalizeLeadStage(lead.stage, lead) === "Follow-up due").length : leads.filter((lead) => lead.stage === "Follow-up due").length} detail={isActivityView ? "Interactions and follow-ups" : isFollowUpsView ? "Needs attention" : "Review next actions"} /></section><div className="leads-toolbar page-search-row"><div className="header-search-wrap page-search-wrap"><Search size={14} className="search-leading-icon" /><input type="text" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search" aria-label={`Search ${isActivityView ? "lead activity" : "leads"}`} className="search-input" /><div className="search-kbd-pill"><span>Ctrl K</span></div></div></div>{isActivityView ? <DataTable title="Activity timeline" subtitle="Interactions and follow-ups will appear here." columns={createLeadActivityColumns()} data={activityRows} emptyMessage="No lead activity yet." emptySubtitle="Interactions and follow-ups will appear here." /> : <DataTable title={isFollowUpsView ? "Follow-up queue" : "Lead pipeline"} subtitle={isFollowUpsView ? "Scheduled lead actions will appear here." : "Leads will appear here when they are added."} columns={createLeadColumns(openLeadAction, openLeadContactEdit, canWrite, startJourneyNavigation, journeyLoadingId)} data={leadRowsForView} onRowClick={openLead} emptyMessage={isFollowUpsView ? "No follow-ups scheduled." : "No leads yet."} emptySubtitle={isFollowUpsView ? "Scheduled lead actions will appear here." : "Leads will appear here when they are added."} />}<Dialog open={showFilters} onClose={discardFilterChanges} ariaLabel="Filter leads"><div className="inline-form-card lead-filter-panel"><div className="card-heading"><div><h2>Filter leads</h2><p className="muted-copy">Filter the lead pipeline by stage, company, team size or assigned employee.</p></div></div><div className="inline-form-grid"><LeadFilterSelect label="Lead stage" value={filters.stage} options={stages} emptyLabel="All stages" onChange={(stage) => setFilters((current) => ({ ...current, stage }))} /><LeadFilterSelect label="Company" value={filters.company} options={companies} emptyLabel="All companies" onChange={(company) => setFilters((current) => ({ ...current, company }))} /><LeadFilterSelect label="Assigned to" value={filters.assignedTo} options={getAssignableEmployeeNames(employees)} emptyLabel="All employees" onChange={(assignedTo) => setFilters((current) => ({ ...current, assignedTo }))} /><LeadFilterSelect label="Team size" value={filters.teamSize} options={teamSizes} emptyLabel="All team sizes" onChange={(teamSize) => setFilters((current) => ({ ...current, teamSize }))} /><DatePickerField label="From date" value={filters.dateFrom} onChange={(dateFrom) => setFilters((current) => ({ ...current, dateFrom }))} /><DatePickerField label="To date" value={filters.dateTo} onChange={(dateTo) => setFilters((current) => ({ ...current, dateTo }))} /></div><div className="inline-form-actions"><Button variant="ghost" onClick={() => setFilters({ stage: "", company: "", assignedTo: "", teamSize: "", dateFrom: "", dateTo: "" })}>Clear</Button><Button onClick={applyFilters}>Apply filters</Button></div></div></Dialog><Dialog open={showForm} onClose={() => setShowForm(false)} ariaLabel="Add lead"><LeadForm assignmentOptions={assignmentOptions} onCancel={() => setShowForm(false)} onSave={addLead} /></Dialog><Dialog open={Boolean(selected)} onClose={() => setSelected(null)} ariaLabel="Lead details">{selected ? <LeadDetail availableEmployees={employees} canEdit={canWrite} lead={selected} onUpdate={updateLead} onLogFollowUp={() => setFollowUpLead(selected)} /> : null}</Dialog><Dialog open={Boolean(contactEditLead)} onClose={() => setContactEditLead(null)} ariaLabel="Edit lead contact details">{contactEditLead ? <LeadContactEdit lead={contactEditLead} onCancel={() => setContactEditLead(null)} onSave={updateLeadContacts} /> : null}</Dialog><Dialog open={Boolean(followUpLead) && canWrite} onClose={() => setFollowUpLead(null)} ariaLabel="Log follow-up">{followUpLead ? <LeadFollowUpForm lead={followUpLead} canScheduleVisit={canWriteVisits} onCancel={() => setFollowUpLead(null)} onSave={saveFollowUp} /> : null}</Dialog></motion.div>;
 }

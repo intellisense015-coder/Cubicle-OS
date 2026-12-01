@@ -12,6 +12,7 @@ import { motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/table";
+import { IllosEmailEmptyState } from "@/components/ui/illos-email-empty-state";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { DatePickerField, SelectField } from "@/components/ui/primitives";
@@ -39,7 +40,7 @@ const quotationSchema = z.object({
   date: z.string().min(1, "Choose a quotation date."),
   monthlyRentDescription: z.string().trim().min(1, "Enter a monthly rent description."),
   monthlyRent: z.string().regex(/^\d+(\.\d+)?$/, "Enter a valid monthly rent.").min(1, "Enter monthly rent."),
-  itemDescription: z.string().trim().min(1, "Enter an item description."),
+  itemDescription: z.string().trim().optional(),
   amount: z.string().regex(/^\d+(\.\d+)?$/, "Enter a valid numeric amount.").min(1, "Enter a subtotal."),
   netTotal: z.string().regex(/^\d+$/, "Enter a whole-number net total.").min(1, "Enter a net total."),
   taxEnabled: z.boolean().optional(),
@@ -169,9 +170,9 @@ function QuotationForm({ initialQuotation, eligibleLeads, onCancel, onSave }) {
   const storedMonthlyRent = storedMonthlyRentLine?.amount || initialQuotation?.monthlyRent || "0";
   const storedMonthlyRentDescription = storedMonthlyRentLine?.description || initialQuotation?.monthlyRentDescription || "Monthly rent";
   const storedExtraCharges = monthlyRentIndex >= 0 ? storedCharges.filter((_, index) => index !== monthlyRentIndex) : storedCharges;
-  const initialCharges = storedExtraCharges.length ? storedExtraCharges : [{ description: "Workspace services", amount: "0" }];
+  const initialCharges = hasStoredLines && storedExtraCharges.length ? storedExtraCharges : [{ description: "", amount: "0" }];
   const defaultNetTotal = numericString(initialQuotation?.amount, numericString(amountValue(storedMonthlyRent) + chargesTotal(initialCharges), "0"));
-  const formApi = useForm({ resolver: zodResolver(quotationSchema), defaultValues: { leadId: initialLeadId, date: initialQuotation?.date || "2026-10-05", monthlyRentDescription: storedMonthlyRentDescription, monthlyRent: numericString(storedMonthlyRent, "0"), itemDescription: initialCharges[0]?.description || "Workspace services", amount: numericString(amountValue(storedMonthlyRent) + chargesTotal(initialCharges), "0"), netTotal: sanitizeNumericInput(defaultNetTotal, true) || "0", taxEnabled: Boolean(initialQuotation?.whtEnabled ?? initialQuotation?.taxEnabled), taxRate: numericString(initialQuotation?.whtRate ?? initialQuotation?.taxRate, "10"), salesTaxEnabled: Boolean(initialQuotation?.salesTaxEnabled), salesTaxRate: numericString(initialQuotation?.salesTaxRate, "0") }, mode: "onBlur" });
+  const formApi = useForm({ resolver: zodResolver(quotationSchema), defaultValues: { leadId: initialLeadId, date: initialQuotation?.date || "2026-10-05", monthlyRentDescription: storedMonthlyRentDescription, monthlyRent: numericString(storedMonthlyRent, "0"), itemDescription: initialCharges[0]?.description || "", amount: numericString(amountValue(storedMonthlyRent) + chargesTotal(initialCharges), "0"), netTotal: sanitizeNumericInput(defaultNetTotal, true) || "0", taxEnabled: Boolean(initialQuotation?.whtEnabled ?? initialQuotation?.taxEnabled), taxRate: numericString(initialQuotation?.whtRate ?? initialQuotation?.taxRate, "10"), salesTaxEnabled: Boolean(initialQuotation?.salesTaxEnabled), salesTaxRate: numericString(initialQuotation?.salesTaxRate, "0") }, mode: "onBlur" });
   const { register, handleSubmit, formState, setValue, setError, watch } = formApi;
   const monthlyRent = amountValue(watch("monthlyRent"));
   const [charges, setCharges] = useState(initialCharges);
@@ -179,11 +180,12 @@ function QuotationForm({ initialQuotation, eligibleLeads, onCancel, onSave }) {
   const netTotalField = register("netTotal");
   const updateCharges = (nextCharges) => { setCharges(nextCharges); setValue("itemDescription", nextCharges[0]?.description || "", { shouldDirty: true }); };
   const error = (field) => formState.errors[field]?.message;
-  const subtotal = monthlyRent + chargesTotal(charges);
+  const activeCharges = charges.filter((charge) => charge.description.trim());
+  const subtotal = monthlyRent + chargesTotal(activeCharges);
   const totals = calculateInvoiceTotals({ subtotal, whtEnabled: watch("taxEnabled"), whtRate: watch("taxRate"), salesTaxEnabled: watch("salesTaxEnabled"), salesTaxRate: watch("salesTaxRate") });
   useEffect(() => { setValue("amount", String(subtotal), { shouldDirty: false }); }, [setValue, subtotal]);
   useEffect(() => { if (!netTotalEditedRef.current) setValue("netTotal", String(Math.round(totals.total)), { shouldDirty: false }); }, [setValue, totals.total]);
-  const save = async (values) => { if (charges.some((charge) => !charge.description.trim())) { setError("itemDescription", { type: "manual", message: "Add a description for each charge." }); return; } const normalizedCharges = charges.map((charge) => ({ description: charge.description.trim(), amount: String(parseAmount(charge.amount)) })); const monthlyRentCharge = { description: values.monthlyRentDescription.trim(), amount: String(monthlyRent) }; const quotationLines = [monthlyRentCharge, ...normalizedCharges]; return onSave({ ...values, monthlyRentDescription: monthlyRentCharge.description, monthlyRent: monthlyRentCharge.amount, subtotal: String(totals.subtotal), taxAmount: String(totals.whtAmount), taxRate: values.taxEnabled ? String(totals.whtRate) : "0", whtEnabled: Boolean(values.taxEnabled), whtRate: values.taxEnabled ? String(totals.whtRate) : "0", whtAmount: String(totals.whtAmount), salesTaxEnabled: Boolean(values.salesTaxEnabled), salesTaxRate: values.salesTaxEnabled ? String(totals.salesTaxRate) : "0", salesTaxAmount: String(totals.salesTaxAmount), taxLabel: "WHT TAX", amount: String(Math.round(amountValue(values.netTotal))), itemDescription: monthlyRentCharge.description, charges: quotationLines, items: quotationLines.map((charge) => ({ description: charge.description, price: charge.amount, quantity: 1 })) }); };
+  const save = async (values) => { const normalizedCharges = activeCharges.map((charge) => ({ description: charge.description.trim(), amount: String(parseAmount(charge.amount)) })); const monthlyRentCharge = { description: values.monthlyRentDescription.trim(), amount: String(monthlyRent) }; const quotationLines = [monthlyRentCharge, ...normalizedCharges]; return onSave({ ...values, monthlyRentDescription: monthlyRentCharge.description, monthlyRent: monthlyRentCharge.amount, subtotal: String(totals.subtotal), taxAmount: String(totals.whtAmount), taxRate: values.taxEnabled ? String(totals.whtRate) : "0", whtEnabled: Boolean(values.taxEnabled), whtRate: values.taxEnabled ? String(totals.whtRate) : "0", whtAmount: String(totals.whtAmount), salesTaxEnabled: Boolean(values.salesTaxEnabled), salesTaxRate: values.salesTaxEnabled ? String(totals.salesTaxRate) : "0", salesTaxAmount: String(totals.salesTaxAmount), taxLabel: "WHT TAX", amount: String(Math.round(amountValue(values.netTotal))), itemDescription: monthlyRentCharge.description, charges: quotationLines, items: quotationLines.map((charge) => ({ description: charge.description, price: charge.amount, quantity: 1 })) }); };
   return <div className="dialog-content quotation-form lead-create-form"><div className="card-heading"><div><h2>{initialQuotation ? "Edit quotation" : "Create quotation"}</h2><p className="muted-copy">Sales Tax is included in the total; WHT is withheld from the subtotal when enabled.</p></div></div><form className="inline-form-grid" onSubmit={handleSubmit(save)}><div className="quotation-form-section-heading"><h3>Recipient</h3></div><SelectField className="quotation-to-select" label="To" aria-label="To" value={watch("leadId")} hint={error("leadId")} disabled={!leadOptions.length} onChange={(event) => setValue("leadId", event.target.value, { shouldDirty: true, shouldValidate: true })}><option value="">{leadOptions.length ? "Select a lead" : "No eligible leads"}</option>{leadOptions.map((lead) => <option value={lead.id} key={lead.id}>{lead.company} - {lead.name}</option>)}</SelectField><DatePickerField label="Date" value={watch("date")} hint={error("date")} onChange={(value) => setValue("date", value, { shouldDirty: true, shouldValidate: true })} /><input type="hidden" {...register("date")} /><div className="quotation-form-section-heading"><h3>Monthly rent</h3></div><div className="quotation-monthly-rent-fields"><label className="settings-label">Description<Input className={error("monthlyRentDescription") ? "has-error" : ""} {...register("monthlyRentDescription")} placeholder="Monthly workspace rent" />{error("monthlyRentDescription") && <span className="lead-form-error">{error("monthlyRentDescription")}</span>}</label><label className="settings-label">Amount (PKR)<Input className={error("monthlyRent") ? "has-error" : ""} {...numericField(register, "monthlyRent")} placeholder="0" />{error("monthlyRent") && <span className="lead-form-error">{error("monthlyRent")}</span>}</label></div><input type="hidden" {...register("itemDescription")} /><input type="hidden" {...register("amount")} /><ChargeEditor charges={charges} onChange={updateCharges} title="Extra charges" compact />{error("itemDescription") && <span className="lead-form-error charge-editor-error">{error("itemDescription")}</span>}{error("amount") && <span className="lead-form-error charge-editor-error">{error("amount")}</span>}<div className="quotation-form-section-heading"><h3>Taxation</h3></div><div className="quotation-tax-options"><div className="quotation-tax-option"><label className="quotation-tax-toggle"><input type="checkbox" {...register("salesTaxEnabled")} /><span>Include Sales Tax</span></label><label className="settings-label">Sales Tax rate (%)<Input className={error("salesTaxRate") ? "has-error" : ""} disabled={!watch("salesTaxEnabled")} {...numericField(register, "salesTaxRate")} placeholder="0" />{error("salesTaxRate") && <span className="lead-form-error">{error("salesTaxRate")}</span>}</label></div><div className="quotation-tax-option"><label className="quotation-tax-toggle"><input type="checkbox" {...register("taxEnabled")} /><span>Include WHT</span></label><label className="settings-label">WHT rate (%)<Input className={error("taxRate") ? "has-error" : ""} disabled={!watch("taxEnabled")} {...numericField(register, "taxRate")} placeholder="10" />{error("taxRate") && <span className="lead-form-error">{error("taxRate")}</span>}</label></div></div><div className="quotation-form-section-heading"><h3>Totals</h3></div><label className="settings-label">Net total<Input {...netTotalField} inputMode="numeric" onChange={(event) => { event.target.value = sanitizeNumericInput(event.target.value, true); netTotalEditedRef.current = true; netTotalField.onChange(event); }} placeholder="0" /></label><div className="dialog-actions"><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button><Button type="submit" loading={formState.isSubmitting} disabled={!leadOptions.length}><ReceiptText size={15} /> {initialQuotation ? "Save changes" : "Create quotation"}</Button></div></form></div>;
 }
 
@@ -246,6 +248,7 @@ export default function QuotationsPage() {
   const [allLeads, setAllLeads] = useState([]);
   const [eligibleLeads, setEligibleLeads] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [sendTarget, setSendTarget] = useState(null);
   const [editing, setEditing] = useState(null);
   const [creating, setCreating] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
@@ -327,11 +330,12 @@ export default function QuotationsPage() {
     }
   };
   const sendQuotation = async (channel) => {
-    if (!selected || sendingChannel) return;
+    const quotationToSend = sendTarget || selected;
+    if (!quotationToSend || sendingChannel) return;
     const currentLeads = allLeads.length ? allLeads : eligibleLeads;
-    const selectedLead = currentLeads.find((lead) => lead.id === selected.leadId || (lead.company === selected.account && (!selected.customerName || lead.name === selected.customerName)));
-    const recipientEmail = selectedLead?.email || selected.customerEmail || "";
-    const recipientPhone = whatsappPhone(selectedLead?.phone || selected.customerPhone);
+    const selectedLead = currentLeads.find((lead) => lead.id === quotationToSend.leadId || (lead.company === quotationToSend.account && (!quotationToSend.customerName || lead.name === quotationToSend.customerName)));
+    const recipientEmail = selectedLead?.email || quotationToSend.customerEmail || "";
+    const recipientPhone = whatsappPhone(selectedLead?.phone || quotationToSend.customerPhone);
     if (channel === "email" && !recipientEmail) {
       showToast({ variant: "error", title: "Quotation was not sent", message: "This lead does not have an email address saved." });
       return;
@@ -341,19 +345,19 @@ export default function QuotationsPage() {
       return;
     }
     setSendingChannel(channel);
-    const filename = `${selected.quotation}.pdf`;
-    const message = `Hello ${selected.customerName || selected.account}, please find your quotation from The Cubicle attached.`;
+    const filename = `${quotationToSend.quotation}.pdf`;
+    const message = `Hello ${quotationToSend.customerName || quotationToSend.account}, please find your quotation from The Cubicle attached.`;
     try {
       const pdf = await renderQuotationPdf();
       const blob = pdf.output("blob");
-      if (!canWrite || !isSupabaseLeadsEnabled() || !selected.id) throw new Error("This quotation is not ready to use yet. Refresh the register and try again.");
-      const sentQuotation = await updateSupabaseQuotationStatus(selected.id, "Sent");
+      if (!canWrite || !isSupabaseLeadsEnabled() || !quotationToSend.id) throw new Error("This quotation is not ready to use yet. Refresh the register and try again.");
+      const sentQuotation = await updateSupabaseQuotationStatus(quotationToSend.id, "Sent");
 
       if (channel === "email") {
         const { data: sessionData } = await getSupabaseBrowserClient().auth.getSession();
         const token = sessionData.session?.access_token;
         if (!token) throw new Error("Your session has expired. Sign in again before sending a quotation.");
-        const response = await fetch(`/api/quotations/${encodeURIComponent(selected.id)}/send`, {
+        const response = await fetch(`/api/quotations/${encodeURIComponent(quotationToSend.id)}/send`, {
           method: "POST",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ attachment: { filename, content: pdfToBase64(pdf) }, template: quotationEmailTemplate() }),
@@ -361,13 +365,12 @@ export default function QuotationsPage() {
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "The quotation email could not be delivered.");
         await queryClient.invalidateQueries({ queryKey: queryKeys.leads.all });
-        showToast({ variant: "success", title: "Quotation sent", message: `${selected.quotation} was delivered to ${result.delivery?.recipientEmail || recipientEmail} with a PDF attachment.` });
+        showToast({ variant: "success", title: "Quotation sent", message: `${quotationToSend.quotation} was delivered to ${result.delivery?.recipientEmail || recipientEmail} with a PDF attachment.` });
       } else {
         downloadBlob(blob, filename);
       }
 
-      updateQuotationCache(quotations.map((quotation) => quotation.id === selected.id ? sentQuotation : quotation));
-      setSelected(sentQuotation);
+      updateQuotationCache(quotations.map((quotation) => quotation.id === quotationToSend.id ? sentQuotation : quotation));
       const journeyLeads = currentLeads;
       if (selectedLead && Array.isArray(journeyLeads)) {
         const nextLeads = journeyLeads.map((lead) => {
@@ -399,13 +402,25 @@ export default function QuotationsPage() {
         showToast({ variant: "success", title: "WhatsApp opened", message: `${filename} was downloaded. Attach it to the chat before sending.` });
       }
       setSendOpen(false);
+      setSendTarget(null);
+      setSelected(null);
     } catch (error) {
       showToast({ variant: "error", title: channel === "email" ? "Quotation was not sent" : "Quotation was not prepared", message: error?.message || "The quotation could not be prepared. Please try again." });
     } finally {
       setSendingChannel(null);
     }
   };
+  const openQuotationSend = () => {
+    if (!selected) return;
+    setSendTarget(selected);
+    setSelected(null);
+    setSendOpen(true);
+  };
+  const printQuotation = () => {
+    window.addEventListener("afterprint", () => setSelected(null), { once: true });
+    window.print();
+  };
   const closeForm = () => { setCreating(false); setEditing(null); };
   if (!canView) return <motion.div className="module-content" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}><div className="module-header"><div><h1>Quotations</h1><p className="muted-copy">Quotation records are restricted for this account.</p></div><span className="read-only-label">No view access</span></div><div className="table-empty-state">Ask an owner or administrator to grant Quotations — View access.</div></motion.div>;
-  return <motion.div className="module-content" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}><div className="module-header"><div><h1>Quotations</h1><p className="muted-copy">Prepare and share workspace quotations using the invoice template.</p>{loadError ? <p className="lead-form-error">{loadError}</p> : null}</div>{canWrite ? <Button className="quotation-create-button" onClick={() => setCreating(true)}><PlusCircle size={16} /> Create quotation</Button> : <span className="read-only-label">View only — print and send enabled</span>}</div><section className="stat-grid finance-stat-grid module-stats quotation-kpi-grid"><KpiCard icon={<FileText size={18} />} label="Total quotations" value={quotations.length} detail={isSupabaseLeadsEnabled() ? "Live data" : "Created in this session"} /></section><DataTable title="Quotation register" subtitle="Select a quotation to preview, print, or send it." columns={createQuotationColumns(setSelected, setEditing, canWrite)} data={quotations} onRowClick={setSelected} emptyMessage="No quotations created yet." /><Dialog open={creating && canWrite || Boolean(editing) && canWrite} onClose={closeForm} ariaLabel={editing ? "Edit quotation" : "Create quotation"}><QuotationForm initialQuotation={editing} eligibleLeads={eligibleLeads} onCancel={closeForm} onSave={saveQuotation} /></Dialog><Dialog open={Boolean(selected)} onClose={() => setSelected(null)} ariaLabel="Quotation preview" className="invoice-preview-dialog">{selected ? <div className="dialog-content invoice-detail-only"><div className="invoice-preview-frame"><div className="invoice-preview-sheet"><DynamicInvoiceTemplate invoice={invoiceFromRecord({ ...selected, invoice: selected.quotation, issueDate: selected.date })} documentTitle="QUOTATION" /></div></div><div className="dialog-actions invoice-preview-actions quotation-preview-actions"><Button className="quotation-preview-cancel" variant="ghost" aria-label="Close quotation" title="Close quotation" onClick={() => { setSendOpen(false); setSelected(null); }}><X size={16} /></Button><Button className="quotation-preview-print" aria-label="Print quotation" title="Print quotation" onClick={() => window.print()}><Printer size={16} /></Button><Button className="quotation-preview-send" aria-label="Send quotation" title="Send quotation" onClick={() => setSendOpen(true)}><Send size={16} /></Button></div></div> : null}</Dialog><Dialog open={sendOpen} onClose={() => setSendOpen(false)} ariaLabel="Send quotation"><div className="dialog-content quotation-send-dialog inline-form-card"><div className="card-heading"><div><h2>Send quotation</h2><p className="muted-copy">Choose how you want to share this quotation.</p></div></div><div className="quotation-send-options"><button type="button" className="quotation-send-option" onClick={() => sendQuotation("whatsapp")} disabled={Boolean(sendingChannel)}>{sendingChannel === "whatsapp" ? <LoaderCircle size={18} className="sign-in-spinner" /> : <MessageCircle size={18} />}<span><strong>WhatsApp</strong><small>Open the chat with a pre-filled message.</small></span></button><button type="button" className="quotation-send-option" onClick={() => sendQuotation("email")} disabled={Boolean(sendingChannel)}>{sendingChannel === "email" ? <LoaderCircle size={18} className="sign-in-spinner" /> : <Mail size={18} />}<span><strong>Email</strong><small>Open an email with a pre-filled message.</small></span></button></div><div className="dialog-actions quotation-send-actions"><Button variant="ghost" onClick={() => setSendOpen(false)} disabled={Boolean(sendingChannel)}>Cancel</Button></div></div></Dialog></motion.div>;
+  return <motion.div className="module-content" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}><div className="module-header"><div><h1>Quotations</h1><p className="muted-copy">Prepare and share workspace quotations using the invoice template.</p>{loadError ? <p className="lead-form-error">{loadError}</p> : null}</div>{canWrite ? <Button className="quotation-create-button" onClick={() => setCreating(true)}><PlusCircle size={16} /> Create quotation</Button> : <span className="read-only-label">View only — print and send enabled</span>}</div><section className="stat-grid finance-stat-grid module-stats quotation-kpi-grid"><KpiCard icon={<FileText size={18} />} label="Total quotations" value={quotations.length} detail={isSupabaseLeadsEnabled() ? "Live data" : "Created in this session"} /></section><DataTable title="Quotation register" subtitle="Select a quotation to preview, print, or send it." columns={createQuotationColumns(setSelected, setEditing, canWrite)} data={quotations} onRowClick={setSelected} emptyMessage="No quotations created yet." emptyState={<IllosEmailEmptyState className="table-empty-illos" />} /><Dialog open={creating && canWrite || Boolean(editing) && canWrite} onClose={closeForm} ariaLabel={editing ? "Edit quotation" : "Create quotation"}><QuotationForm initialQuotation={editing} eligibleLeads={eligibleLeads} onCancel={closeForm} onSave={saveQuotation} /></Dialog><Dialog open={Boolean(selected)} onClose={() => { setSendTarget(null); setSelected(null); }} ariaLabel="Quotation preview" className="invoice-preview-dialog">{selected ? <div className="dialog-content invoice-detail-only"><div className="invoice-preview-frame"><div className="invoice-preview-sheet"><DynamicInvoiceTemplate invoice={invoiceFromRecord({ ...selected, invoice: selected.quotation, issueDate: selected.date })} documentTitle="QUOTATION" /></div></div><div className="dialog-actions invoice-preview-actions quotation-preview-actions"><Button className="quotation-preview-cancel" variant="ghost" aria-label="Close quotation" title="Close quotation" onClick={() => { setSendOpen(false); setSendTarget(null); setSelected(null); }}><X size={16} /></Button><Button className="quotation-preview-print" aria-label="Print quotation" title="Print quotation" onClick={printQuotation}><Printer size={16} /></Button><Button className="quotation-preview-send" aria-label="Send quotation" title="Send quotation" onClick={openQuotationSend}><Send size={16} /></Button></div></div> : null}</Dialog>{sendTarget ? <div className="quotation-export-staging" aria-hidden="true"><div className="invoice-preview-frame"><div className="invoice-preview-sheet"><DynamicInvoiceTemplate invoice={invoiceFromRecord({ ...sendTarget, invoice: sendTarget.quotation, issueDate: sendTarget.date })} documentTitle="QUOTATION" /></div></div></div> : null}<Dialog open={sendOpen} onClose={() => { setSendOpen(false); setSendTarget(null); }} ariaLabel="Send quotation"><div className="dialog-content quotation-send-dialog inline-form-card"><div className="card-heading"><div><h2>Send quotation</h2><p className="muted-copy">Choose how you want to share this quotation.</p></div></div><div className="quotation-send-options"><button type="button" className="quotation-send-option" onClick={() => sendQuotation("whatsapp")} disabled={Boolean(sendingChannel)}>{sendingChannel === "whatsapp" ? <LoaderCircle size={18} className="sign-in-spinner" /> : <MessageCircle size={18} />}<span><strong>WhatsApp</strong><small>Open the chat with a pre-filled message.</small></span></button><button type="button" className="quotation-send-option" onClick={() => sendQuotation("email")} disabled={Boolean(sendingChannel)}>{sendingChannel === "email" ? <LoaderCircle size={18} className="sign-in-spinner" /> : <Mail size={18} />}<span><strong>Email</strong><small>Open an email with a pre-filled message.</small></span></button></div><div className="dialog-actions quotation-send-actions"><Button variant="ghost" onClick={() => { setSendOpen(false); setSendTarget(null); }} disabled={Boolean(sendingChannel)}>Cancel</Button></div></div></Dialog></motion.div>;
 }

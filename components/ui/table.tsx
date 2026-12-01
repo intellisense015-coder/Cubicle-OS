@@ -1,13 +1,46 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
 import { flexRender, getCoreRowModel, getPaginationRowModel, useReactTable } from "@tanstack/react-table";
 
 const cn = (...classes: Array<string | false | null | undefined>) => classes.filter(Boolean).join(" ");
 
 export function StatusPill({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "success" | "warning" | "danger" | "brand" }) {
   return <span className={cn("status-pill", `status-pill-${tone}`)}>{children}</span>;
+}
+
+export function TableScroll({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+
+    const updateScrollHint = () => {
+      const remainingRight = element.scrollWidth - element.clientWidth - element.scrollLeft;
+      setCanScrollRight(remainingRight > 8);
+    };
+
+    updateScrollHint();
+    element.addEventListener("scroll", updateScrollHint, { passive: true });
+    window.addEventListener("resize", updateScrollHint);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateScrollHint) : null;
+    observer?.observe(element);
+    if (element.firstElementChild) observer?.observe(element.firstElementChild);
+    const mutationObserver = typeof MutationObserver !== "undefined" ? new MutationObserver(updateScrollHint) : null;
+    mutationObserver?.observe(element, { childList: true, subtree: true, characterData: true });
+
+    return () => {
+      element.removeEventListener("scroll", updateScrollHint);
+      window.removeEventListener("resize", updateScrollHint);
+      observer?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, []);
+
+  return <div ref={scrollRef} className={cn("table-scroll", canScrollRight ? "has-scroll-right" : "", className)}>{children}</div>;
 }
 
 export function TablePagination({ pageIndex, pageSize, total, onPageChange }: { pageIndex: number; pageSize: number; total: number; onPageChange: (pageIndex: number) => void }) {
@@ -19,7 +52,7 @@ export function TablePagination({ pageIndex, pageSize, total, onPageChange }: { 
 }
 
 // Shared TanStack table used throughout the OS modules.
-export function DataTable({ columns, data, emptyMessage = "No records yet.", emptySubtitle = "Records will appear here when they are added.", onRowClick, className = "", pageSize = 20, title, subtitle, headerContent }: { columns: any[]; data: any[]; emptyMessage?: string; emptySubtitle?: string; onRowClick?: (row: any) => void; className?: string; pageSize?: number; title?: ReactNode; subtitle?: ReactNode; headerContent?: ReactNode }) {
+export function DataTable({ columns, data, emptyMessage = "No records yet.", emptySubtitle = "Records will appear here when they are added.", emptyState, onRowClick, className = "", pageSize = 20, title, subtitle, headerContent }: { columns: any[]; data: any[]; emptyMessage?: string; emptySubtitle?: string; emptyState?: ReactNode; onRowClick?: (row: any) => void; className?: string; pageSize?: number; title?: ReactNode; subtitle?: ReactNode; headerContent?: ReactNode }) {
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize });
   const safePageSize = Number.isInteger(pageSize) && pageSize > 0 ? pageSize : 20;
   const pageCount = Math.max(1, Math.ceil(data.length / safePageSize));
@@ -45,5 +78,5 @@ export function DataTable({ columns, data, emptyMessage = "No records yet.", emp
   const firstVisibleRow = data.length ? pagination.pageIndex * safePageSize + 1 : 0;
   const lastVisibleRow = Math.min((pagination.pageIndex + 1) * safePageSize, data.length);
 
-  return <div className={cn("table-card app-table-card", title ? "app-table-with-title" : "", className)}>{title ? <div className="card-heading app-table-card-heading"><div><h2>{title}</h2>{subtitle ? <p className="muted-copy">{subtitle}</p> : null}</div>{headerContent ? <div className="app-table-card-header-content">{headerContent}</div> : null}</div> : null}<div className="table-scroll app-table-scroll"><table className="data-table app-table"><thead>{table.getHeaderGroups().map((headerGroup) => <tr key={headerGroup.id}>{headerGroup.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.length ? table.getRowModel().rows.map((row) => <tr key={row.id} className={onRowClick ? "data-row-clickable" : undefined} onClick={(event) => { if (onRowClick && !(event.target as Element).closest("button")) onRowClick(row.original); }} onKeyDown={(event) => { if (onRowClick && event.key === "Enter") onRowClick(row.original); }} tabIndex={onRowClick ? 0 : undefined}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>) : <tr><td colSpan={columns.length} className="table-empty"><div className="table-empty-state"><img src="/empty-state-illustration.png" alt="" /><strong>{emptyMessage}</strong><span>{emptySubtitle}</span></div></td></tr>}</tbody></table></div>{showPagination ? <nav className="data-table-pagination" aria-label="Table pagination"><span className="data-table-pagination-summary">Showing {firstVisibleRow}–{lastVisibleRow} of {data.length}</span><div className="data-table-pagination-actions"><button type="button" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()} aria-label="Previous page">Previous</button><span aria-live="polite">Page {pagination.pageIndex + 1} of {pageCount}</span><button type="button" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()} aria-label="Next page">Next</button></div></nav> : null}</div>;
+  return <div className={cn("table-card app-table-card", title ? "app-table-with-title" : "", className)}>{title ? <div className="card-heading app-table-card-heading"><div><h2>{title}</h2>{subtitle ? <p className="muted-copy">{subtitle}</p> : null}</div>{headerContent ? <div className="app-table-card-header-content">{headerContent}</div> : null}</div> : null}<TableScroll className="app-table-scroll"><table className="data-table app-table"><thead>{table.getHeaderGroups().map((headerGroup) => <tr key={headerGroup.id}>{headerGroup.headers.map((header) => <th key={header.id}>{header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}</th>)}</tr>)}</thead><tbody>{table.getRowModel().rows.length ? table.getRowModel().rows.map((row) => <tr key={row.id} className={onRowClick ? "data-row-clickable" : undefined} onClick={(event) => { if (onRowClick && !(event.target as Element).closest("button")) onRowClick(row.original); }} onKeyDown={(event) => { if (onRowClick && event.key === "Enter") onRowClick(row.original); }} tabIndex={onRowClick ? 0 : undefined}>{row.getVisibleCells().map((cell) => <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>)}</tr>) : <tr><td colSpan={columns.length} className="table-empty"><div className="table-empty-state">{emptyState ?? <img src="/empty-state-illustration.png" alt="" />}<strong>{emptyMessage}</strong><span>{emptySubtitle}</span></div></td></tr>}</tbody></table></TableScroll>{showPagination ? <nav className="data-table-pagination" aria-label="Table pagination"><span className="data-table-pagination-summary">Showing {firstVisibleRow}–{lastVisibleRow} of {data.length}</span><div className="data-table-pagination-actions"><button type="button" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()} aria-label="Previous page">Previous</button><span aria-live="polite">Page {pagination.pageIndex + 1} of {pageCount}</span><button type="button" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()} aria-label="Next page">Next</button></div></nav> : null}</div>;
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { LoaderCircle, LockKeyhole } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { AuthShell } from "@/components/ui/auth-shell";
 import { Button } from "@/components/ui/button";
 import { InputOTP } from "@/components/ui/input-otp";
@@ -166,8 +166,7 @@ export default function PinLockPage() {
     >
       <div className="auth-form">
         {isChecking ? <div className="auth-form" aria-live="polite"><LoaderCircle size={24} className="sign-in-spinner" /><p className="muted-copy">Checking trusted-device status...</p></div> : <>
-          <div className="pin-lock-icon"><LockKeyhole size={24} /></div>
-          <label className="form-field-label">4-digit PIN<InputOTP value={pin} onChange={(value) => { setPin(value); setError(""); }} length={4} masked autoFocus inputMode="numeric" /></label>
+          <label className="form-field-label pin-input-label" aria-label="4-digit PIN"><InputOTP value={pin} onChange={(value) => { setPin(value); setError(""); }} length={4} masked autoFocus inputMode="numeric" /></label>
           {error ? <p className="field-error">{error}</p> : null}
           <Button type="button" size="lg" className="w-full" onClick={() => void unlock()} loading={isUnlocking}>{isUnlocking ? "Unlocking..." : "Unlock workspace"}</Button>
         </>}

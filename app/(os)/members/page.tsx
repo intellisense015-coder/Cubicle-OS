@@ -337,10 +337,13 @@ export default function MembersPage() {
       }
 
       const requestedWorkspaceId = savedMember.spaceId || null;
-      const memberWithoutWorkspace = { ...savedMember, spaceId: "", space: "Unassigned" };
+      // Keep the selected workspace on the member write. Active members are
+      // validated server-side and cannot be inserted or updated as unassigned;
+      // the assignment mutation below then synchronizes the workspace row.
+      const memberForPersistence = { ...savedMember, spaceId: requestedWorkspaceId || "", space: requestedWorkspaceId ? savedMember.space : "Unassigned" };
       const row = previous || existing
-        ? await updateSupabaseMember(savedMember.id, memberWithoutWorkspace)
-        : await createSupabaseMember(memberWithoutWorkspace);
+        ? await updateSupabaseMember(savedMember.id, memberForPersistence)
+        : await createSupabaseMember(memberForPersistence);
       if (requestedWorkspaceId) await assignSupabaseMemberToSharedWorkspace(row.id, requestedWorkspaceId, previous?.spaceId || existing?.spaceId || null);
       else await assignSupabaseMemberToWorkspace(row.id, null);
       savedMember = { ...savedMember, ...mapSupabaseMemberToOsMember(row), id: row.id, spaceId: requestedWorkspaceId || "", space: requestedWorkspaceId ? savedMember.space || requestedWorkspaceId : "Unassigned" };

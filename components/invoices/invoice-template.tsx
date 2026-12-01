@@ -71,7 +71,7 @@ function invoiceParty(invoice: any) {
 export function invoiceFromRecord(invoice) {
   const savedDescription = String(invoice.itemDescription || "").trim();
   const sourceItems = Array.isArray(invoice.items) && invoice.items.length ? invoice.items : getEditableCharges(invoice);
-  const items = sourceItems.map((item, index) => ({
+  const items = sourceItems.filter((item) => String(item?.description || item?.itemDescription || "").trim()).map((item, index) => ({
     description: workspaceInvoiceDescription(invoice.workspaceId, index === 0 && savedDescription ? savedDescription : String(item.description || item.itemDescription || "Workspace services"), item.quantity),
     price: chargeAmount(item.price ?? item.amount),
     quantity: Math.max(1, Number(item.quantity) || 1),

@@ -85,7 +85,6 @@ export default function PostAuthPage() {
         ) : (
           <>
             <LoaderCircle size={24} className="sign-in-spinner" />
-            <p className="muted-copy">Checking your secure access...</p>
           </>
         )}
       </div>
