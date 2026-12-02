@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
-import { Logo } from "@/components/ui/logo";
+import FlutedGlassRefraction from "@/components/FlutedGlassRefraction";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 // TITLE: SPLASH SCREEN
@@ -40,31 +40,17 @@ export default function SplashPage() {
         animate={{ opacity: 1, x: 0, scale: 1, filter: "blur(0px)" }}
         transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
       >
+        <FlutedGlassRefraction src="/splash-bg.jpeg" alt="" flutes={30} className="splash-panel-glass" />
         <div className="splash-content">
           <motion.div
-            className="splash-brand-mark"
-            initial={{ opacity: 0, y: 12, scale: 0.88 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ delay: 0.22, duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <Logo size="xl" priority />
-          </motion.div>
-          <motion.div
             className="splash-copy"
-            initial={{ opacity: 0, y: 18 }}
+            initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.38, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ delay: 0.28, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
           >
-            <h1>The Cubicle OS</h1>
-            <p className="splash-caption">A calmer way to run the workspace.</p>
+            <h1>Your workspace, connected.</h1>
+            <p className="splash-caption">Stay on top of members, bookings, visitors, and workspace operations from one calm command centre.</p>
           </motion.div>
-          <motion.div
-            className="splash-loader"
-            aria-label="Loading"
-            initial={{ opacity: 0, scaleX: 0.4 }}
-            animate={{ opacity: 1, scaleX: 1 }}
-            transition={{ delay: 0.62, duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-          />
         </div>
       </motion.div>
     </main>

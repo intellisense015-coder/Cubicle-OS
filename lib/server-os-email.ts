@@ -5,7 +5,6 @@ import { validEmail, type EmailSender } from "@/lib/server-email";
 export const OS_EMAIL_PURPOSES = [
   { key: "invitations", label: "Employee invitations", description: "Invitation links sent when a new employee is added." },
   { key: "invoices", label: "Invoices", description: "Invoice emails sent to clients." },
-  { key: "payment_reminders", label: "Payment Reminder", description: "Payment reminder emails sent to clients." },
   { key: "proposals", label: "Proposals", description: "Proposal and quotation emails sent to clients." },
   { key: "quotations", label: "Quotations", description: "Quotation emails sent to clients." },
   { key: "notifications", label: "Notifications", description: "General OS notifications and operational emails." },

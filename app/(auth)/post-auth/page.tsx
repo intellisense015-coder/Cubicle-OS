@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { LoaderCircle } from "lucide-react";
 import { AuthShell } from "@/components/ui/auth-shell";
 import { Button } from "@/components/ui/button";
+import { BROWSER_SESSION_HANDOFF_KEY, getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 function safeNextPath(value: string | null) {
   if (!value || !value.startsWith("/") || value.startsWith("//")) return "/dashboard";
@@ -13,6 +14,42 @@ function safeNextPath(value: string | null) {
 
 function postAuthPath(nextPath: string) {
   return `/post-auth?next=${encodeURIComponent(nextPath)}`;
+}
+
+async function restoreServerSession() {
+  try {
+    const supabase = getSupabaseBrowserClient();
+    let { data, error } = await supabase.auth.getSession();
+    if (error) return false;
+
+    if (!data.session) {
+      const rawHandoff = window.sessionStorage.getItem(BROWSER_SESSION_HANDOFF_KEY);
+      if (rawHandoff) {
+        const handoff = JSON.parse(rawHandoff) as { access_token?: unknown; refresh_token?: unknown };
+        if (typeof handoff.access_token === "string" && typeof handoff.refresh_token === "string") {
+          const restored = await supabase.auth.setSession({
+            access_token: handoff.access_token,
+            refresh_token: handoff.refresh_token,
+          });
+          data = restored.data;
+          error = restored.error;
+        }
+      }
+    }
+
+    if (error || !data.session) return false;
+    const handoffResponse = await fetch("/api/auth/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+      }),
+    });
+    return handoffResponse.ok;
+  } catch {
+    return false;
+  }
 }
 
 export default function PostAuthPage() {
@@ -25,13 +62,20 @@ export default function PostAuthPage() {
 
     const resolveRoute = async () => {
       try {
-        const response = await fetch("/api/auth/state", { cache: "no-store" });
-        const payload = await response.json().catch(() => null);
+        let response = await fetch("/api/auth/state", { cache: "no-store" });
+        let payload = await response.json().catch(() => null);
         if (cancelled) return;
 
         if (response.status === 401) {
-          router.replace("/login");
-          return;
+          const restored = await restoreServerSession();
+          if (restored) {
+            response = await fetch("/api/auth/state", { cache: "no-store" });
+            payload = await response.json().catch(() => null);
+          }
+          if (response.status === 401) {
+            router.replace("/login");
+            return;
+          }
         }
         if (response.status === 403 && payload?.mfaRequired) {
           router.replace(`/mfa?next=${encodeURIComponent(postAuthPath(nextPath))}`);

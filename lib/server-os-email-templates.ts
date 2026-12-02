@@ -6,7 +6,6 @@ import { sanitizeQuotationTemplateBody } from "@/lib/quotation-email-html";
 
 export type OsEmailTemplateId =
   | "employee-invitation"
-  | "payment-reminder"
   | "send-invoice"
   | "send-proposal"
   | "send-quotation";
@@ -20,7 +19,6 @@ export type OsEmailTemplate = {
 
 const templateIds = new Set<OsEmailTemplateId>([
   "employee-invitation",
-  "payment-reminder",
   "send-invoice",
   "send-proposal",
   "send-quotation",

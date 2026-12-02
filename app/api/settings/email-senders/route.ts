@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 
 const purposeKeys = OS_EMAIL_PURPOSES.map((purpose) => purpose.key) as [string, ...string[]];
 const updateSchema = z.object({
-  purpose: z.enum(purposeKeys as ["invitations", "invoices", "payment_reminders", "proposals", "quotations", "notifications"]),
+  purpose: z.enum(purposeKeys as ["invitations", "invoices", "proposals", "quotations", "notifications"]),
   fromEmail: z.string().trim().email().max(320),
   fromName: z.string().trim().min(1).max(120).optional(),
   replyTo: z.string().trim().email().max(320).optional().or(z.literal("")),

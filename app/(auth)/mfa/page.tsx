@@ -246,6 +246,15 @@ export default function MfaPage() {
         throw new Error(handoffBody.error || "MFA session could not be established.");
       }
 
+      try {
+        window.sessionStorage.setItem(BROWSER_SESSION_HANDOFF_KEY, JSON.stringify({
+          access_token: sessionData.session.access_token,
+          refresh_token: sessionData.session.refresh_token,
+        }));
+      } catch {
+        // The server cookie handoff remains the primary mechanism.
+      }
+
       setValidationState("is-success");
       saveDemoValue("mfaVerified", true);
       window.location.assign(returnPathRef.current || returnPath);

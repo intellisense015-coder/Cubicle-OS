@@ -66,6 +66,7 @@ export async function GET(request: Request) {
       .from("invoice_email_queue")
       .select("id,invoice_id,delivery_kind,recipient_email,subject,payload,status,attempt_count,scheduled_for,next_attempt_at,created_by,updated_at")
       .in("status", ["queued", "processing"])
+      .eq("delivery_kind", "initial")
       .lte("scheduled_for", now)
       .order("scheduled_for", { ascending: true })
       .limit(50);

@@ -1173,8 +1173,8 @@ async function runMutation(action: string, rawPayload: unknown, client: Supabase
   if (action === "invoice.queueEmail") {
     const invoiceId = uuid(payload.invoiceId);
     const deliveryKind = text(payload.deliveryKind || "initial", 40);
-    if (!["initial", "reminder", "overdue"].includes(deliveryKind)) throw new Error("Invalid mutation payload.");
-    const { data, error } = await client.rpc("queue_invoice_email", { p_invoice_id: invoiceId, p_delivery_kind: deliveryKind });
+    if (deliveryKind !== "initial") throw new Error("Only standard invoice emails are available.");
+    const { data, error } = await client.rpc("queue_invoice_email", { p_invoice_id: invoiceId, p_delivery_kind: "initial" });
     if (error) throw error;
     return data;
   }

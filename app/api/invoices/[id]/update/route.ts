@@ -253,15 +253,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       .select("id,invoice_id,description,quantity,unit_price,line_total,sort_order,created_at");
     if (itemError) throw itemError;
 
-    if (String(existing.due_date || "").slice(0, 10) !== dueDate) {
-      await admin
-        .from("invoice_email_queue")
-        .delete()
-        .eq("invoice_id", invoiceId)
-        .eq("delivery_kind", "reminder_5_days")
-        .eq("status", "queued");
-    }
-
     await recordSecurityAudit(admin, { action: "invoice.update", outcome: "success", actorUserId, entityType: "invoice", entityId: invoiceId, request, metadata: { item_count: (items || []).length } });
     return NextResponse.json({ ok: true, invoice: updated, items: items || [] });
   } catch (error) {

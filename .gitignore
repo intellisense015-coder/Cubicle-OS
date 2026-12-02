@@ -45,5 +45,9 @@ coverage/
 *.tmp
 *.swp
 
+# Local Supabase export/config (do not deploy or commit)
+production-schema.sql
+supabase/config.jsonc
+
 .vercel
 .env*
