@@ -14,7 +14,7 @@ import { normalizeLeadStage, transitionLead } from "@/lib/lead-stages";
 import { useToast } from "@/components/ui/toast-provider";
 import { DetailPageHeader } from "@/components/ui/detail-page-header";
 import { queryKeys } from "@/lib/query-keys";
-import { fetchLeadsSnapshot, type LeadsQuerySnapshot } from "@/lib/lead-query";
+import { fetchLeadDetail, type LeadsQuerySnapshot } from "@/lib/lead-query";
 import { fetchQuotationsSnapshot } from "@/lib/quotation-query";
 import { isSupabaseLeadsEnabled } from "@/lib/supabase/client";
 import { updateSupabaseLead } from "@/lib/supabase/leads";
@@ -296,8 +296,8 @@ export default function LeadJourneyPage({ params }) {
   const canViewJourney = useHasPermission("leads.journey.read");
   const canWriteJourney = useHasPermission("leads.journey.write");
   const leadsQuery = useQuery({
-    queryKey: queryKeys.leads.all,
-    queryFn: fetchLeadsSnapshot,
+    queryKey: queryKeys.leads.detail(routeParams.id),
+    queryFn: () => fetchLeadDetail(routeParams.id),
     enabled: canViewLeads && canViewJourney,
   });
   const [lead, setLead] = useState<any>(null);
@@ -307,12 +307,10 @@ export default function LeadJourneyPage({ params }) {
   const quotations = quotationsQuery.data?.quotations || [];
 
   useEffect(() => {
-    const rows = leadsQuery.data?.leads ?? [];
-    const selectedIndex = rows.findIndex((item) => item.id === routeParams.id);
-    const selected = selectedIndex >= 0 ? rows[selectedIndex] : null;
+    const selected = leadsQuery.data || null;
     if (!selected) return;
     const remoteJourney = Array.isArray(selected.journey) ? selected.journey : [];
-    const journey = selected.journeyLoaded ? remoteJourney : normalizeLeadJourney(selected, selectedIndex);
+    const journey = selected.journeyLoaded ? remoteJourney : normalizeLeadJourney(selected, 0);
     setLead({ ...selected, stage: normalizeLeadStage(selected.stage, selected), journey });
   }, [leadsQuery.data, routeParams.id]);
 

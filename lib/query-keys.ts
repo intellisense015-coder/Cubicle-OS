@@ -4,6 +4,9 @@ export const queryKeys = {
   },
   leads: {
     all: ["leads"] as const,
+    list: (params: Record<string, unknown>) => ["leads", "list", params] as const,
+    detail: (id: string) => ["leads", "detail", id] as const,
+    options: ["leads", "options"] as const,
   },
   visits: {
     all: ["visits"] as const,

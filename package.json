@@ -26,6 +26,7 @@
     "react-hook-form": "^7.54.2",
     "recharts": "^2.15.1",
     "sileo": "^0.1.6",
+    "xlsx": "^0.18.5",
     "zod": "^3.24.2"
   },
   "devDependencies": {

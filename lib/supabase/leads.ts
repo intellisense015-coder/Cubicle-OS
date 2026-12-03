@@ -44,7 +44,7 @@ export type SupabaseLeadJourneyRow = {
   recordings?: SupabaseLeadJourneyRecordingRow[];
 };
 
-const leadColumns = "id,person_name,contact_number,email,company_name,source,team_size,shift,visit_date,visit_time,message,created_at,visited,workspace_option,os_stage";
+export const leadColumns = "id,person_name,contact_number,email,company_name,source,team_size,shift,visit_date,visit_time,message,created_at,visited,workspace_option,os_stage";
 
 const workspaceOptionByLabel: Record<string, string> = {
   "private office": "private-office",

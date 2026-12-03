@@ -7,9 +7,10 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { motion } from "motion/react";
-import { CalendarClock, CirclePlus, Download, Eye, History, LoaderCircle, Pencil, Search, SlidersHorizontal, UsersRound } from "lucide-react";
+import { CalendarClock, CheckCircle2, CirclePlus, CopyCheck, Download, Eye, FileSpreadsheet, FileText, History, LoaderCircle, Pencil, Search, SlidersHorizontal, TriangleAlert, Upload, UsersRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import FileUpload from "@/components/ui/file-upload";
 import { DataTable } from "@/components/ui/table";
 import { TableActionMenu } from "@/components/ui/table-action-menu";
 import { Dialog } from "@/components/ui/dialog";
@@ -28,7 +29,7 @@ import { isSupabaseLeadsEnabled } from "@/lib/supabase/client";
 import { createSupabaseLead, mapSupabaseLeadToOsLead, parseTeamSize, updateSupabaseLead } from "@/lib/supabase/leads";
 import { useHasPermission } from "@/lib/access-control";
 import { queryKeys } from "@/lib/query-keys";
-import { fetchLeadsSnapshot, type LeadsQuerySnapshot } from "@/lib/lead-query";
+import { fetchLeadCompanyOptions, fetchLeadDetail, fetchLeadsSnapshot, fetchServerLeadsSnapshot, type LeadsQuerySnapshot } from "@/lib/lead-query";
 import { fetchEmployeesSnapshot, isAssignableEmployee } from "@/lib/employee-query";
 import { scheduleLeadVisit } from "@/lib/visit-scheduling";
 import { uploadSupabaseLeadRecording } from "@/lib/supabase/lead-recordings";
@@ -373,6 +374,8 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
   const canWriteVisits = useHasPermission("visits.write");
   const canView = view === "all" ? canViewLeads : canViewLeads && (view === "follow-ups" ? canViewFollowUps : canViewActivity);
   const canWrite = view === "follow-ups" ? canWriteFollowUps : canWriteLeads;
+  const isFollowUpsView = view === "follow-ups";
+  const isActivityView = view === "activity";
   const initialLeads = [];
   const [leads, setLeads] = useState(initialLeads);
   const [selected, setSelected] = useState(null);
@@ -387,12 +390,35 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
   const [dataSource, setDataSource] = useState("loading");
   const [loadError, setLoadError] = useState("");
   const [journeyLoadingId, setJourneyLoadingId] = useState<string | null>(null);
+  const [pageIndex, setPageIndex] = useState(0);
+  const pageSize = 20;
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [showImport, setShowImport] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importPreview, setImportPreview] = useState<any>(null);
+  const [importResult, setImportResult] = useState<any>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importUploadKey, setImportUploadKey] = useState(0);
   const connectionErrorShown = useRef(false);
-  const importInputRef = useRef<HTMLInputElement>(null);
+  const pendingImportPreviewRef = useRef<any>(null);
+  const importSuccessTimerRef = useRef<number | null>(null);
 
+  const listParams = {
+    page: pageIndex + 1,
+    pageSize,
+    search: debouncedSearch.trim(),
+    stage: appliedFilters.stage,
+    company: appliedFilters.company,
+    assignedTo: appliedFilters.assignedTo,
+    teamSize: appliedFilters.teamSize,
+    dateFrom: appliedFilters.dateFrom,
+    dateTo: appliedFilters.dateTo,
+    view: isFollowUpsView ? "follow-ups" as const : "all" as const,
+  };
+  const listQueryKey = isActivityView ? queryKeys.leads.all : queryKeys.leads.list(listParams);
   const leadsQuery = useQuery({
-    queryKey: queryKeys.leads.all,
-    queryFn: fetchLeadsSnapshot,
+    queryKey: listQueryKey,
+    queryFn: isActivityView ? fetchLeadsSnapshot : () => fetchServerLeadsSnapshot(listParams),
     enabled: canView,
     // Realtime handles normal changes. This is only a low-frequency recovery
     // check while Leads is open if a WebSocket event is missed.
@@ -403,6 +429,13 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
     queryKey: queryKeys.employees.all,
     queryFn: fetchEmployeesSnapshot,
     enabled: canView,
+    refetchInterval: 15 * 60_000,
+  });
+
+  const companyOptionsQuery = useQuery({
+    queryKey: queryKeys.leads.options,
+    queryFn: fetchLeadCompanyOptions,
+    enabled: canView && !isActivityView,
     refetchInterval: 15 * 60_000,
   });
 
@@ -430,19 +463,33 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
     }
   }, [leadsQuery.data, showToast]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setPageIndex(0);
+  }, [debouncedSearch, appliedFilters, view]);
+
   if (!canView) return <LeadsAccessDenied view={view} />;
 
   // TITLE: LEAD ACTIONS
   const persist = (nextLeads) => {
     setLeads(nextLeads);
-    queryClient.setQueryData<LeadsQuerySnapshot>(queryKeys.leads.all, (current) => ({
-      leads: nextLeads,
-      dataSource: current?.dataSource || "supabase",
-      errorMessage: "",
-    }));
+    queryClient.setQueryData<LeadsQuerySnapshot>(listQueryKey, (current) => current ? { ...current, leads: nextLeads } : current);
   };
-  const openLead = (lead) => {
-    const normalizedLead = { ...lead, stage: normalizeLeadStage(lead.stage, lead) };
+  const openLead = async (lead) => {
+    let normalizedLead = { ...lead, stage: normalizeLeadStage(lead.stage, lead) };
+    if (lead.backend === "supabase" && !lead.journeyLoaded) {
+      try {
+        const detail = await fetchLeadDetail(lead.id);
+        normalizedLead = { ...normalizedLead, ...detail, stage: normalizeLeadStage(detail.stage, detail) };
+      } catch (error) {
+        showToast({ variant: "error", title: "Lead details could not be loaded", message: error?.message || "Please try opening the lead again." });
+        return;
+      }
+    }
     if (normalizedLead.stage === "Not interested") {
       setSelected(null);
       setFollowUpLead(null);
@@ -605,13 +652,13 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
     }
   };
   const addLead = async (lead) => { if (!canWrite) { showToast({ variant: "error", title: "View-only access", message: "Your account cannot add leads." }); return; } try { if (!isSupabaseLeadsEnabled()) throw new Error("Supabase is required to create lead records."); const row = await createSupabaseLead(lead); const nextLead = { ...mapSupabaseLeadToOsLead(row), ...lead, id: row.id, backend: "supabase", createdAt: row.created_at ? row.created_at.slice(0, 10) : new Date().toISOString().slice(0, 10), journey: [] }; persist([nextLead, ...leads]); setShowForm(false); showToast({ variant: "success", title: "Lead added", message: `${nextLead.name} was added successfully.` }); } catch (error) { showToast({ variant: "error", title: "Lead was not saved", message: error?.message || "Lead could not be saved." }); } };
-  const applyFilters = () => { setAppliedFilters(filters); setShowFilters(false); showToast({ variant: "success", title: "Filters applied", message: "The lead pipeline was updated." }); };
+  const applyFilters = () => { setAppliedFilters(filters); setPageIndex(0); setShowFilters(false); showToast({ variant: "success", title: "Filters applied", message: "The lead pipeline was updated." }); };
   const discardFilterChanges = () => { setFilters(appliedFilters); setShowFilters(false); };
-  const companies = [...new Set(leads.map((lead) => lead.company).filter(Boolean))];
+  const companies = companyOptionsQuery.data || [...new Set(leads.map((lead) => lead.company).filter(Boolean))];
   const stages = leadStages;
   const teamSizes = [...Array.from({ length: 20 }, (_, index) => String(index + 1)), "20+"];
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const visibleLeads = leads.filter((lead) => {
+  const visibleLeads = isActivityView ? leads.filter((lead) => {
     const searchable = `${lead.name} ${lead.email} ${lead.company} ${lead.team}`.toLowerCase();
     const createdDate = String(lead.createdAt || lead.createdDate || "").slice(0, 10);
     const teamSize = Number(lead.teamSize) || parseTeamSize(lead.team) || 0;
@@ -626,17 +673,15 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
 
     if (aRank !== bRank) return aRank - bRank;
     return Number(bStage === "Follow-up due") - Number(aStage === "Follow-up due");
-  });
+  }) : leads;
 
-  const isFollowUpsView = view === "follow-ups";
-  const isActivityView = view === "activity";
   const pageTitle = isFollowUpsView ? "Follow-ups" : isActivityView ? "Lead activity" : "Leads";
   const pageDescription = isFollowUpsView
     ? "Keep scheduled and due lead actions in one place."
     : isActivityView
       ? "Review the activity history across your leads."
       : "Keep every enquiry moving toward the right space.";
-  const leadRowsForView = isFollowUpsView ? visibleLeads.filter(hasScheduledFollowUp) : visibleLeads;
+  const leadRowsForView = visibleLeads;
   const activityRows = visibleLeads.flatMap((lead) => {
     const journey = Array.isArray(lead.journey) ? lead.journey : [];
     return journey.map((entry, index) => ({
@@ -674,45 +719,167 @@ export default function LeadsPage({ view = "all" }: { view?: "all" | "follow-ups
     URL.revokeObjectURL(url);
     showToast({ variant: "success", title: "Leads exported", message: `${leadRowsForView.length} lead ${leadRowsForView.length === 1 ? "record" : "records"} downloaded as CSV.` });
   };
-  const importLeads = async (event) => {
-    const input = event.target;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
+  const scanLeadImport = async (file: File, onProgress?: (percent: number) => void, signal?: AbortSignal) => {
     if (!canWrite) {
       showToast({ variant: "error", title: "View-only access", message: "Your account cannot import leads." });
       return;
     }
+    setImportBusy(true);
+    setImportResult(null);
     try {
-      const rows = parseCsvRows(await file.text());
-      const [headers, ...dataRows] = rows;
-      const headerIndex = new Map<string, number>((headers || []).map((header, index) => [String(header).trim().toLowerCase(), index] as [string, number]));
-      const getValue = (row, label) => row[headerIndex.get(label)] || "";
-      const imported = [];
-      for (const row of dataRows) {
-        const name = getValue(row, "lead name").trim();
-        if (!name) continue;
-        const lead = {
-          name,
-          email: normalizeEmail(getValue(row, "email")),
-          phone: getValue(row, "phone").trim(),
-          company: getValue(row, "company").trim(),
-          team: getValue(row, "team size").trim() || "1 person",
-          shift: "morning",
-          workspace: getValue(row, "workspace").trim(),
-          source: "Imported",
-          assignedTo: getValue(row, "assigned to").trim() || "Only me",
+      const result = await new Promise<any>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        let settled = false;
+        const abortRequest = () => {
+          xhr.abort();
+          fail(new Error("The upload was cancelled."));
         };
-        const saved = await createSupabaseLead(lead);
-        imported.push({ ...mapSupabaseLeadToOsLead(saved), ...lead, id: saved.id, backend: "supabase", journey: [] });
-      }
-      if (!imported.length) throw new Error("The CSV did not contain any rows with a Lead name.");
-      persist([...imported, ...leads]);
-      showToast({ variant: "success", title: "Leads imported", message: `${imported.length} lead ${imported.length === 1 ? "record was" : "records were"} imported successfully.` });
+        const cleanup = () => signal?.removeEventListener("abort", abortRequest);
+        const fail = (error: Error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(error);
+        };
+
+        if (signal?.aborted) {
+          fail(new Error("The upload was cancelled."));
+          return;
+        }
+        signal?.addEventListener("abort", abortRequest, { once: true });
+        xhr.open("POST", "/api/os/leads/import/scan");
+        xhr.withCredentials = true;
+        xhr.upload.addEventListener("progress", (event) => {
+          if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 90));
+        });
+        xhr.upload.addEventListener("load", () => onProgress?.(90));
+        xhr.addEventListener("load", () => {
+          if (settled) return;
+          let payload: any;
+          try {
+            payload = JSON.parse(xhr.responseText || "{}");
+          } catch {
+            fail(new Error("The server returned an invalid scan response."));
+            return;
+          }
+          if (xhr.status < 200 || xhr.status >= 300) {
+            fail(new Error(payload.error || "The file could not be scanned."));
+            return;
+          }
+          settled = true;
+          cleanup();
+          onProgress?.(100);
+          resolve(payload);
+        });
+        xhr.addEventListener("error", () => fail(new Error("The file upload failed. Please try again.")));
+        xhr.addEventListener("abort", () => fail(new Error("The upload was cancelled.")));
+        const body = new FormData();
+        body.append("file", file);
+        xhr.send(body);
+      });
+      setImportFile(file);
+      pendingImportPreviewRef.current = result;
     } catch (error) {
-      showToast({ variant: "error", title: "Leads were not imported", message: error?.message || "Please use a CSV exported from the leads page." });
+      setImportFile(null);
+      setImportPreview(null);
+      pendingImportPreviewRef.current = null;
+      throw new Error(error?.message || "Choose a valid XLSX or CSV file.");
+    } finally {
+      setImportBusy(false);
     }
   };
+  const confirmLeadImport = async () => {
+    if (!importFile || !importPreview?.job?.id) return;
+    setImportBusy(true);
+    try {
+      const body = new FormData();
+      body.append("jobId", importPreview.job.id);
+      body.append("file", importFile);
+      const response = await fetch("/api/os/leads/import/confirm", { method: "POST", body });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The leads could not be imported.");
+      if (result.queued) {
+        setImportResult(result);
+        void processImportJob(result.job.id);
+        return;
+      }
+      setImportResult(result);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.leads.all });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.leads.list(listParams) });
+      showToast({ variant: "success", title: "Leads imported", message: `${result.job.imported_rows} lead records were imported.` });
+    } catch (error) {
+      showToast({ variant: "error", title: "Import failed", message: error?.message || "The leads could not be imported." });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+  const processImportJob = async (jobId: string) => {
+    try {
+      let completed = false;
+      let importedRows = 0;
+      for (let attempt = 0; attempt < 1000 && !completed; attempt += 1) {
+        const response = await fetch(`/api/os/leads/import/${jobId}/process`, { method: "POST" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "The import could not be completed.");
+        completed = Boolean(result.complete || result.job?.status === "completed");
+        importedRows = Number(result.job?.imported_rows || importedRows);
+        setImportResult({ ok: true, queued: !completed, job: result.job });
+        if (!completed) await new Promise((resolve) => window.setTimeout(resolve, 250));
+      }
+      if (!completed) throw new Error("The import is taking longer than expected. You can safely check the report again shortly.");
+      await queryClient.invalidateQueries({ queryKey: queryKeys.leads.all });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.leads.list(listParams) });
+      showToast({ variant: "success", title: "Leads imported", message: `${importedRows} lead records were imported.` });
+    } catch (error) {
+      showToast({ variant: "error", title: "Import failed", message: error?.message || "The leads could not be completed." });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+  const closeImport = () => {
+    if (importBusy) return;
+    if (importSuccessTimerRef.current) {
+      window.clearTimeout(importSuccessTimerRef.current);
+      importSuccessTimerRef.current = null;
+    }
+    setShowImport(false);
+    setImportFile(null);
+    setImportPreview(null);
+    setImportResult(null);
+    pendingImportPreviewRef.current = null;
+    setImportUploadKey((current) => current + 1);
+  };
+  const resetImportSelection = () => {
+    if (importBusy) return;
+    if (importSuccessTimerRef.current) {
+      window.clearTimeout(importSuccessTimerRef.current);
+      importSuccessTimerRef.current = null;
+    }
+    setImportFile(null);
+    setImportPreview(null);
+    pendingImportPreviewRef.current = null;
+    setImportUploadKey((current) => current + 1);
+  };
 
-  return <motion.div className="module-content" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}><div className="module-header"><div><h1>{pageTitle}</h1><p className="muted-copy">{pageDescription} {dataSource === "supabase" ? "Connected." : dataSource === "demo" ? "Showing cached demo data." : "Loading…"}</p>{loadError ? <p className="lead-form-error">{loadError}</p> : null}</div><div className="leads-header-actions"><Button className="leads-action-button" variant="ghost" onClick={() => { setFilters(appliedFilters); setShowFilters(true); }}><SlidersHorizontal size={14} /> Filter</Button>{!isFollowUpsView && !isActivityView ? canWrite ? <Button className="leads-action-button" onClick={() => setShowForm(true)}><CirclePlus size={16} /> Add lead</Button> : <span className="read-only-label">View only</span> : null}{!isActivityView ? <Button className="leads-action-button" onClick={exportLeads} disabled={!leadRowsForView.length}><Download size={16} /> Export leads</Button> : null}</div></div><section className="stat-grid module-stats leads-kpi-grid"><KpiCard icon={<UsersRound size={18} />} label={isActivityView ? "Leads with activity" : isFollowUpsView ? "Open follow-ups" : "New leads"} value={isActivityView ? activityLeadCount : isFollowUpsView ? leadRowsForView.length : leads.filter((lead) => lead.stage === "New lead").length} detail={isActivityView ? "Leads with recorded activity" : isFollowUpsView ? "Scheduled or due actions" : dataSource === "supabase" ? "Live pipeline data" : "Cached pipeline"} /><KpiCard icon={<CalendarClock size={18} />} label={isActivityView ? "Activities" : isFollowUpsView ? "Due now" : "Follow-ups due"} value={isActivityView ? activityRows.length : isFollowUpsView ? leadRowsForView.filter((lead) => normalizeLeadStage(lead.stage, lead) === "Follow-up due").length : leads.filter((lead) => lead.stage === "Follow-up due").length} detail={isActivityView ? "Interactions and follow-ups" : isFollowUpsView ? "Needs attention" : "Review next actions"} /></section><div className="leads-toolbar page-search-row"><div className="header-search-wrap page-search-wrap"><Search size={14} className="search-leading-icon" /><input type="text" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search" aria-label={`Search ${isActivityView ? "lead activity" : "leads"}`} className="search-input" /><div className="search-kbd-pill"><span>Ctrl K</span></div></div></div>{isActivityView ? <DataTable title="Activity timeline" subtitle="Interactions and follow-ups will appear here." columns={createLeadActivityColumns()} data={activityRows} emptyMessage="No lead activity yet." emptySubtitle="Interactions and follow-ups will appear here." /> : <DataTable title={isFollowUpsView ? "Follow-up queue" : "Lead pipeline"} subtitle={isFollowUpsView ? "Scheduled lead actions will appear here." : "Leads will appear here when they are added."} columns={createLeadColumns(openLeadAction, openLeadContactEdit, canWrite, startJourneyNavigation, journeyLoadingId)} data={leadRowsForView} onRowClick={openLead} emptyMessage={isFollowUpsView ? "No follow-ups scheduled." : "No leads yet."} emptySubtitle={isFollowUpsView ? "Scheduled lead actions will appear here." : "Leads will appear here when they are added."} />}<Dialog open={showFilters} onClose={discardFilterChanges} ariaLabel="Filter leads"><div className="inline-form-card lead-filter-panel"><div className="card-heading"><div><h2>Filter leads</h2><p className="muted-copy">Filter the lead pipeline by stage, company, team size or assigned employee.</p></div></div><div className="inline-form-grid"><LeadFilterSelect label="Lead stage" value={filters.stage} options={stages} emptyLabel="All stages" onChange={(stage) => setFilters((current) => ({ ...current, stage }))} /><LeadFilterSelect label="Company" value={filters.company} options={companies} emptyLabel="All companies" onChange={(company) => setFilters((current) => ({ ...current, company }))} /><LeadFilterSelect label="Assigned to" value={filters.assignedTo} options={getAssignableEmployeeNames(employees)} emptyLabel="All employees" onChange={(assignedTo) => setFilters((current) => ({ ...current, assignedTo }))} /><LeadFilterSelect label="Team size" value={filters.teamSize} options={teamSizes} emptyLabel="All team sizes" onChange={(teamSize) => setFilters((current) => ({ ...current, teamSize }))} /><DatePickerField label="From date" value={filters.dateFrom} onChange={(dateFrom) => setFilters((current) => ({ ...current, dateFrom }))} /><DatePickerField label="To date" value={filters.dateTo} onChange={(dateTo) => setFilters((current) => ({ ...current, dateTo }))} /></div><div className="inline-form-actions"><Button variant="ghost" onClick={() => setFilters({ stage: "", company: "", assignedTo: "", teamSize: "", dateFrom: "", dateTo: "" })}>Clear</Button><Button onClick={applyFilters}>Apply filters</Button></div></div></Dialog><Dialog open={showForm} onClose={() => setShowForm(false)} ariaLabel="Add lead"><LeadForm assignmentOptions={assignmentOptions} onCancel={() => setShowForm(false)} onSave={addLead} /></Dialog><Dialog open={Boolean(selected)} onClose={() => setSelected(null)} ariaLabel="Lead details">{selected ? <LeadDetail availableEmployees={employees} canEdit={canWrite} lead={selected} onUpdate={updateLead} onLogFollowUp={() => setFollowUpLead(selected)} /> : null}</Dialog><Dialog open={Boolean(contactEditLead)} onClose={() => setContactEditLead(null)} ariaLabel="Edit lead contact details">{contactEditLead ? <LeadContactEdit lead={contactEditLead} onCancel={() => setContactEditLead(null)} onSave={updateLeadContacts} /> : null}</Dialog><Dialog open={Boolean(followUpLead) && canWrite} onClose={() => setFollowUpLead(null)} ariaLabel="Log follow-up">{followUpLead ? <LeadFollowUpForm lead={followUpLead} canScheduleVisit={canWriteVisits} onCancel={() => setFollowUpLead(null)} onSave={saveFollowUp} /> : null}</Dialog></motion.div>;
+  return (
+    <motion.div className="module-content leads-page" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+      <div className="module-header">
+        <div><h1>{pageTitle}</h1><p className="muted-copy">{pageDescription} {dataSource === "supabase" ? "Connected." : dataSource === "demo" ? "Showing cached demo data." : "Loading…"}</p>{loadError ? <p className="lead-form-error">{loadError}</p> : null}</div>
+        <div className="leads-header-actions">
+          <Button className="leads-action-button" variant="ghost" onClick={() => { setFilters(appliedFilters); setShowFilters(true); }}><SlidersHorizontal size={14} /> Filter</Button>
+          {!isFollowUpsView && !isActivityView ? canWrite ? <><Button className="leads-action-button" onClick={() => setShowImport(true)}><Upload size={16} /> Import leads</Button><Button className="leads-action-button" onClick={() => setShowForm(true)}><CirclePlus size={16} /> Add lead</Button></> : <span className="read-only-label">View only</span> : null}
+          {!isActivityView ? <Button className="leads-action-button" onClick={exportLeads} disabled={!leadRowsForView.length}><Download size={16} /> Export leads</Button> : null}
+        </div>
+      </div>
+      <section className="stat-grid module-stats leads-kpi-grid"><KpiCard icon={<UsersRound size={18} />} label={isActivityView ? "Leads with activity" : isFollowUpsView ? "Open follow-ups" : "New leads"} value={isActivityView ? activityLeadCount : isFollowUpsView ? leadRowsForView.length : leads.filter((lead) => lead.stage === "New lead").length} detail={isActivityView ? "Leads with recorded activity" : isFollowUpsView ? "Scheduled or due actions" : dataSource === "supabase" ? "Live pipeline data" : "Cached pipeline"} /><KpiCard icon={<CalendarClock size={18} />} label={isActivityView ? "Activities" : isFollowUpsView ? "Due now" : "Follow-ups due"} value={isActivityView ? activityRows.length : isFollowUpsView ? leadRowsForView.filter((lead) => normalizeLeadStage(lead.stage, lead) === "Follow-up due").length : leads.filter((lead) => lead.stage === "Follow-up due").length} detail={isActivityView ? "Interactions and follow-ups" : isFollowUpsView ? "Needs attention" : "Review next actions"} /></section>
+      <div className="leads-toolbar page-search-row"><div className="header-search-wrap page-search-wrap"><Search size={14} className="search-leading-icon" /><input type="text" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search" aria-label={`Search ${isActivityView ? "lead activity" : "leads"}`} className="search-input" /><div className="search-kbd-pill"><span>Ctrl K</span></div></div></div>
+      {isActivityView ? <DataTable title="Activity timeline" subtitle="Interactions and follow-ups will appear here." columns={createLeadActivityColumns()} data={activityRows} emptyMessage="No lead activity yet." emptySubtitle="Interactions and follow-ups will appear here." /> : <DataTable title={isFollowUpsView ? "Follow-up queue" : "Lead pipeline"} subtitle={isFollowUpsView ? "Scheduled lead actions will appear here." : "Leads will appear here when they are added."} columns={createLeadColumns(openLeadAction, openLeadContactEdit, canWrite, startJourneyNavigation, journeyLoadingId)} data={leadRowsForView} onRowClick={openLead} pageIndex={pageIndex} pageSize={pageSize} total={leadsQuery.data?.pagination?.total ?? leads.length} manualPagination onPageChange={setPageIndex} emptyMessage={isFollowUpsView ? "No follow-ups scheduled." : "No leads yet."} emptySubtitle={isFollowUpsView ? "Scheduled or due actions will appear here." : "Leads will appear here when they are added."} />}
+      <Dialog open={showFilters} onClose={discardFilterChanges} ariaLabel="Filter leads"><div className="inline-form-card lead-filter-panel"><div className="card-heading"><div><h2>Filter leads</h2><p className="muted-copy">Filter the lead pipeline by stage, company, team size or assigned employee.</p></div></div><div className="inline-form-grid"><LeadFilterSelect label="Lead stage" value={filters.stage} options={stages} emptyLabel="All stages" onChange={(stage) => setFilters((current) => ({ ...current, stage }))} /><LeadFilterSelect label="Company" value={filters.company} options={companies} emptyLabel="All companies" onChange={(company) => setFilters((current) => ({ ...current, company }))} /><LeadFilterSelect label="Assigned to" value={filters.assignedTo} options={getAssignableEmployeeNames(employees)} emptyLabel="All employees" onChange={(assignedTo) => setFilters((current) => ({ ...current, assignedTo }))} /><LeadFilterSelect label="Team size" value={filters.teamSize} options={teamSizes} emptyLabel="All team sizes" onChange={(teamSize) => setFilters((current) => ({ ...current, teamSize }))} /><DatePickerField label="From date" value={filters.dateFrom} onChange={(dateFrom) => setFilters((current) => ({ ...current, dateFrom }))} /><DatePickerField label="To date" value={filters.dateTo} onChange={(dateTo) => setFilters((current) => ({ ...current, dateTo }))} /></div><div className="inline-form-actions"><Button variant="ghost" onClick={() => setFilters({ stage: "", company: "", assignedTo: "", teamSize: "", dateFrom: "", dateTo: "" })}>Clear</Button><Button onClick={applyFilters}>Apply filters</Button></div></div></Dialog>
+      <Dialog open={showForm} onClose={() => setShowForm(false)} ariaLabel="Add lead"><LeadForm assignmentOptions={assignmentOptions} onCancel={() => setShowForm(false)} onSave={addLead} /></Dialog>
+      <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} ariaLabel="Lead details">{selected ? <LeadDetail availableEmployees={employees} canEdit={canWrite} lead={selected} onUpdate={updateLead} onLogFollowUp={() => setFollowUpLead(selected)} /> : null}</Dialog>
+      <Dialog open={Boolean(contactEditLead)} onClose={() => setContactEditLead(null)} ariaLabel="Edit lead contact details">{contactEditLead ? <LeadContactEdit lead={contactEditLead} onCancel={() => setContactEditLead(null)} onSave={updateLeadContacts} /> : null}</Dialog>
+      <Dialog open={Boolean(followUpLead) && canWrite} onClose={() => setFollowUpLead(null)} ariaLabel="Log follow-up">{followUpLead ? <LeadFollowUpForm lead={followUpLead} canScheduleVisit={canWriteVisits} onCancel={() => setFollowUpLead(null)} onSave={saveFollowUp} /> : null}</Dialog>
+      <Dialog open={showImport} onClose={closeImport} ariaLabel="Import leads"><div className="inline-form-card lead-import-dialog"><div className="card-heading"><div><h2>Import leads</h2><p className="muted-copy">Upload a Meta XLSX or CSV file. Nothing is saved until you confirm.</p></div></div>{importResult ? <><div className="ledger-summary"><div><span>Imported</span><strong>{importResult.job.imported_rows}</strong></div><div><span>Skipped</span><strong>{importResult.job.skipped_rows}</strong></div><div><span>Invalid</span><strong>{importResult.job.invalid_rows}</strong></div></div>{importResult.queued ? <p className="muted-copy lead-import-ready-note">Importing in the background… You can keep this window open while the remaining batches are processed.</p> : null}<div className="inline-form-actions"><Button type="button" onClick={closeImport} disabled={importBusy}>Done</Button></div></> : !importPreview ? <FileUpload key={importUploadKey} className="lead-import-file-upload" acceptedFileTypes={[".xlsx", ".csv"]} maxFileSize={25 * 1024 * 1024} multiple={false} maxFiles={1} onUpload={async (file, helpers) => { await scanLeadImport(file, helpers.onProgress, helpers.signal); }} onUploadSuccess={() => { importSuccessTimerRef.current = window.setTimeout(() => { importSuccessTimerRef.current = null; const preview = pendingImportPreviewRef.current; if (!preview) return; pendingImportPreviewRef.current = null; setImportPreview(preview); }, 520); }} onUploadError={(uploadError) => { pendingImportPreviewRef.current = null; showToast({ variant: "error", title: "File could not be scanned", message: uploadError.message }); }} onFileRemove={() => { if (!importBusy) { pendingImportPreviewRef.current = null; setImportFile(null); setImportPreview(null); } }} /> : <><div className="lead-import-upload-preview" role="img" aria-label={importFile?.name.toLowerCase().endsWith(".csv") ? "CSV file uploaded" : "XLSX file uploaded"}><div className={"lead-import-file-type " + (importFile?.name.toLowerCase().endsWith(".csv") ? "is-csv" : "is-xlsx")}>{importFile?.name.toLowerCase().endsWith(".csv") ? <FileText size={42} /> : <FileSpreadsheet size={42} />}</div></div><div className="lead-import-result-list" aria-label="Import scan summary">{[{ label: "Total rows", value: importPreview.job.total_rows, tone: "is-total", icon: <FileSpreadsheet size={19} /> }, { label: "Ready", value: importPreview.job.valid_rows, tone: "is-positive", icon: <CheckCircle2 size={19} /> }, { label: "Duplicates", value: importPreview.job.duplicate_rows, tone: "is-duplicate", icon: <CopyCheck size={19} /> }, { label: "Members", value: importPreview.job.member_rows, tone: "is-member", icon: <UsersRound size={19} /> }, { label: "Invalid", value: importPreview.job.invalid_rows, tone: importPreview.job.invalid_rows ? "is-invalid" : "is-muted", icon: <TriangleAlert size={19} /> }].map((item) => <div className={"lead-import-result-row " + item.tone} key={item.label}><span className="lead-import-result-icon">{item.icon}</span><span className="lead-import-result-copy"><strong>{item.label}</strong></span><strong>{item.value}</strong></div>)}</div>{importPreview.issues?.length ? <div className="lead-import-issues"><strong>Rows needing attention</strong>{importPreview.issues.slice(0, 12).map((issue) => <p key={issue.rowNumber + "-" + issue.kind}>Row {issue.rowNumber}: {issue.reason}</p>)}</div> : <p className="muted-copy lead-import-ready-note">All rows are ready to import.</p>}<div className="inline-form-actions"><Button className="lead-import-secondary-action" type="button" variant="ghost" onClick={resetImportSelection} disabled={importBusy}>Choose another file</Button><Button className="lead-import-confirm-action" type="button" onClick={() => void confirmLeadImport()} loading={importBusy} disabled={!importPreview.job.valid_rows || importBusy}>Confirm import</Button></div></>}</div></Dialog>
+    </motion.div>
+  );
 }

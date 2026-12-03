@@ -22,6 +22,25 @@ export type LeadsQuerySnapshot = {
   leads: any[];
   dataSource: "supabase" | "error";
   errorMessage: string;
+  pagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    pageCount: number;
+  };
+};
+
+export type ServerLeadListParams = {
+  page: number;
+  pageSize: number;
+  search?: string;
+  stage?: string;
+  company?: string;
+  assignedTo?: string;
+  teamSize?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  view?: "all" | "follow-ups";
 };
 
 function normalizeLeads(leads: any[]) {
@@ -86,4 +105,34 @@ export async function fetchLeadsSnapshot(): Promise<LeadsQuerySnapshot> {
 
 export async function fetchBackendLeadsSnapshot(): Promise<LeadsQuerySnapshot> {
   return fetchLeadsSnapshotInternal();
+}
+
+export async function fetchServerLeadsSnapshot(params: ServerLeadListParams): Promise<LeadsQuerySnapshot> {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== "") query.set(key, String(value));
+  });
+  const response = await fetch(`/api/os/leads?${query.toString()}`, { credentials: "include" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "Unable to load leads.");
+  return {
+    leads: (payload.leads || []).map((lead: any) => ({ ...lead, stage: normalizeLeadStage(lead.stage, lead) })),
+    dataSource: payload.dataSource === "supabase" ? "supabase" : "error",
+    errorMessage: "",
+    pagination: payload.pagination,
+  };
+}
+
+export async function fetchLeadDetail(id: string) {
+  const response = await fetch(`/api/os/leads/${encodeURIComponent(id)}`, { credentials: "include" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "Unable to load lead details.");
+  return payload.lead;
+}
+
+export async function fetchLeadCompanyOptions(): Promise<string[]> {
+  const response = await fetch("/api/os/leads/options", { credentials: "include" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "Unable to load lead filter options.");
+  return payload.companies || [];
 }
