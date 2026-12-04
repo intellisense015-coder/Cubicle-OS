@@ -17,7 +17,7 @@ export async function sendCommunication({ template, channel, recipient, recipien
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Unable to queue this communication.");
-  const previous = JSON.parse(window.sessionStorage.getItem("cubicle-demo-communication-deliveries") || "[]");
+  const previous = JSON.parse(window.sessionStorage.getItem("cubicle-communication-deliveries") || "[]");
   saveDemoValue("communication-deliveries", [result.delivery, ...previous]);
   return result.delivery;
 }

@@ -21,7 +21,7 @@ export async function enrollSupabaseTotp(supabase: SupabaseClient) {
   let lastError: Error | null = null;
 
   for (const friendlyName of friendlyNames) {
-    const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName });
+    const { data, error } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName, issuer: "The Cubicle OS" });
     if (!error && data) return data;
     lastError = error;
     if (!error || !/already exists|friendly name|unique/i.test(error.message)) break;
