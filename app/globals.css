@@ -11626,6 +11626,30 @@ html[data-theme="dark"] .dialog-card:has(.visit-create-form) .visit-create-form 
 .dialog-card:has(.member-form-card) .member-form-actions .button-danger:hover { color: #fff; border-color: var(--danger); background: color-mix(in srgb, var(--danger) 86%, var(--ink)); }
 .member-form-actions .button-ghost { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 52%, var(--line)); background: color-mix(in srgb, var(--danger) 13%, transparent); box-shadow: none; }
 .member-form-actions .button-ghost:hover { color: var(--danger); border-color: var(--danger); background: color-mix(in srgb, var(--danger) 20%, transparent); }
+.dialog-card:has(.member-form-card) .member-form-actions .member-save-button {
+  color: #fff;
+  background: #004c39;
+  border-color: #004c39;
+  box-shadow: none;
+}
+.dialog-card:has(.member-form-card) .member-form-actions .member-save-button:hover {
+  color: #fff;
+  background: #003a2c;
+  border-color: #003a2c;
+  box-shadow: none;
+}
+:is(.dark, [data-theme="dark"]) .members-header-action {
+  color: #fff !important;
+  background: #004c39 !important;
+  border-color: #004c39 !important;
+  box-shadow: none !important;
+}
+:is(.dark, [data-theme="dark"]) .members-header-action:hover {
+  color: #fff !important;
+  background: #003a2c !important;
+  border-color: #003a2c !important;
+  box-shadow: none !important;
+}
 .dialog-card:has(.member-lifecycle-dialog) {
   width: min(600px, calc(100vw - 32px));
   min-width: 0;

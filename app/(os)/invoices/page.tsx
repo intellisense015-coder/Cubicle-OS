@@ -93,6 +93,7 @@ const nextInvoiceNumber = (existingInvoices) => {
 };
 const currentMonthRange = () => { const now = new Date(); const start = new Date(now.getFullYear(), now.getMonth(), 1); const end = new Date(now.getFullYear(), now.getMonth() + 1, 0); const key = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; return { from: key(start), to: key(end) }; };
 const initialInvoiceRange = currentMonthRange();
+const localDateKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 function whatsappPhone(value) {
   let digits = String(value || "").replace(/\D/g, "");
@@ -131,10 +132,17 @@ const invoiceSchema = z.object({
 
 function getInvoiceDueDate(issueDate: string, dueDay: string | number, billingStartDate = "") {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) return issueDate || "";
-  const [year, month, day] = issueDate.split("-").map(Number);
+  const [year, month] = issueDate.split("-").map(Number);
   const requestedDay = Math.min(Math.max(Number(dueDay) || 5, 1), 31);
-  const dueDate = new Date(year, month - 1, Math.min(requestedDay, new Date(year, month, 0).getDate()), 12);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(billingStartDate) && billingStartDate.slice(0, 7) === issueDate.slice(0, 7) && dueDate < new Date(`${billingStartDate}T12:00:00`)) return billingStartDate;
+  let dueYear = year;
+  let dueMonth = month - 1;
+  let dueDate = new Date(dueYear, dueMonth, Math.min(requestedDay, new Date(dueYear, dueMonth + 1, 0).getDate()), 12);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(billingStartDate) && billingStartDate.slice(0, 7) === issueDate.slice(0, 7) && dueDate < new Date(`${billingStartDate}T12:00:00`)) {
+    dueMonth += 1;
+    dueYear = year + Math.floor(dueMonth / 12);
+    dueMonth %= 12;
+    dueDate = new Date(dueYear, dueMonth, Math.min(requestedDay, new Date(dueYear, dueMonth + 1, 0).getDate()), 12);
+  }
   return `${dueDate.getFullYear()}-${String(dueDate.getMonth() + 1).padStart(2, "0")}-${String(dueDate.getDate()).padStart(2, "0")}`;
 }
 
@@ -195,22 +203,24 @@ function InvoiceAutomationForm({ settings, members, onCancel, onSave }: { settin
 function InvoiceForm({ members, onCancel, onSave, initialInvoice = null }) {
   const initialCharges = getEditableCharges(initialInvoice);
   const initialMember = members.find((member) => member.id === initialInvoice?.memberId || `${member.member} - ${member.company || "No company"}` === initialInvoice?.account);
-  const today = new Date().toISOString().slice(0, 10);
-  const initialBillingStartDate = initialInvoice?.billingStartDate || initialMember?.billingStartDate || initialMember?.joined || initialInvoice?.issueDate || today;
+  const today = localDateKey();
+  const initialBillingStartDate = initialInvoice?.billingStartDate || initialInvoice?.issueDate || today;
   const initialIssueDate = initialInvoice?.issueDate || initialBillingStartDate;
-  const initialDueDay = String(initialInvoice?.dueDay || initialMember?.dueDay || 5);
-  const initialDueDate = initialInvoice?.dueDate && initialInvoice.dueDate >= initialBillingStartDate ? initialInvoice.dueDate : getInvoiceDueDate(initialIssueDate, initialDueDay, initialBillingStartDate);
+  const initialDueDay = String(initialInvoice?.dueDay || 5);
+  const initialDueDate = initialInvoice?.dueDate || getInvoiceDueDate(initialIssueDate, initialDueDay, initialBillingStartDate);
   const formApi = useForm({ resolver: zodResolver(invoiceSchema), defaultValues: { memberId: initialMember?.id || initialInvoice?.memberId || "", account: initialInvoice?.account || "", amount: String(chargesTotal(initialCharges)), netTotal: String(initialInvoice ? invoiceAmount(initialInvoice.amount) : chargesTotal(initialCharges)), billingStartDate: initialBillingStartDate, dueDay: initialDueDay, issueDate: initialIssueDate, dueDate: initialDueDate, periodStart: initialInvoice?.periodStart || "", periodEnd: initialInvoice?.periodEnd || "", itemDescription: initialCharges[0]?.description || "Workspace services", taxEnabled: Boolean(initialInvoice?.whtEnabled ?? initialInvoice?.taxEnabled), taxRate: String(initialInvoice?.whtRate ?? initialInvoice?.taxRate ?? "10"), salesTaxEnabled: Boolean(initialInvoice?.salesTaxEnabled), salesTaxRate: String(initialInvoice?.salesTaxRate ?? "0") }, mode: "onBlur" });
   const { handleSubmit, register, setValue, setError, watch, formState } = formApi;
   const netTotalEditedRef = useRef(Boolean(initialInvoice));
+  const dueDateEditedRef = useRef(Boolean(initialInvoice?.dueDate));
   const netTotalField = register("netTotal");
   const salesTaxToggle = register("salesTaxEnabled");
   const whtToggle = register("taxEnabled");
   const [charges, setCharges] = useState(initialCharges);
   const updateCharges = (nextCharges) => { setCharges(nextCharges); setValue("amount", String(chargesTotal(nextCharges)), { shouldDirty: true }); setValue("itemDescription", nextCharges[0]?.description || "", { shouldDirty: true }); };
-  const selectMember = (member) => { const workspaceId = member.spaceId || member.space; const description = workspaceInvoiceDescription(workspaceId, member.workspaceService || member.service || workspaceId); const nextCharges = [{ description, amount: String(chargeAmount(member.rent)) }]; const billingStartDate = member.billingStartDate || member.joined || watch("billingStartDate") || today; const dueDay = String(member.dueDay || 5); setValue("memberId", member.id, { shouldDirty: true, shouldValidate: true }); setValue("account", `${member.member} - ${member.company || "No company"}`, { shouldDirty: true, shouldValidate: true }); setValue("billingStartDate", billingStartDate, { shouldDirty: true, shouldValidate: true }); setValue("issueDate", billingStartDate, { shouldDirty: true, shouldValidate: true }); setValue("dueDay", dueDay, { shouldDirty: true, shouldValidate: true }); setValue("dueDate", getInvoiceDueDate(billingStartDate, dueDay, billingStartDate), { shouldDirty: true, shouldValidate: true }); updateCharges(nextCharges); };
+  const selectMember = (member) => { const workspaceId = member.spaceId || member.space; const description = workspaceInvoiceDescription(workspaceId, member.workspaceService || member.service || workspaceId); const nextCharges = [{ description, amount: String(chargeAmount(member.rent)) }]; setValue("memberId", member.id, { shouldDirty: true, shouldValidate: true }); setValue("account", `${member.member} - ${member.company || "No company"}`, { shouldDirty: true, shouldValidate: true }); updateCharges(nextCharges); };
   const handleIssueDateChange = (issueDate) => { setValue("issueDate", issueDate, { shouldDirty: true, shouldValidate: true }); setValue("dueDate", getInvoiceDueDate(issueDate, watch("dueDay"), watch("billingStartDate")), { shouldDirty: true, shouldValidate: true }); };
-  const handleBillingStartDateChange = (billingStartDate) => { setValue("billingStartDate", billingStartDate, { shouldDirty: true, shouldValidate: true }); setValue("issueDate", billingStartDate, { shouldDirty: true, shouldValidate: true }); if (watch("dueDate") < billingStartDate) setValue("dueDate", billingStartDate, { shouldDirty: true, shouldValidate: true }); };
+  const handleBillingStartDateChange = (billingStartDate) => { setValue("billingStartDate", billingStartDate, { shouldDirty: true, shouldValidate: true }); setValue("issueDate", billingStartDate, { shouldDirty: true, shouldValidate: true }); if (!dueDateEditedRef.current) { setValue("dueDay", "5", { shouldDirty: true, shouldValidate: true }); setValue("dueDate", getInvoiceDueDate(billingStartDate, "5", billingStartDate), { shouldDirty: true, shouldValidate: true }); } };
+  const handleDueDateChange = (dueDate) => { dueDateEditedRef.current = true; setValue("dueDate", dueDate, { shouldDirty: true, shouldValidate: true }); const day = Number(String(dueDate || "").slice(8, 10)); if (day >= 1 && day <= 31) setValue("dueDay", String(day), { shouldDirty: true, shouldValidate: true }); };
   const subtotal = chargesTotal(charges);
   const totals = calculateInvoiceTotals({ subtotal, whtEnabled: watch("taxEnabled") && !watch("salesTaxEnabled"), whtRate: watch("taxRate"), salesTaxEnabled: watch("salesTaxEnabled") && !watch("taxEnabled"), salesTaxRate: watch("salesTaxRate") });
   useEffect(() => { if (!netTotalEditedRef.current) setValue("netTotal", String(Math.round(totals.total)), { shouldDirty: false }); }, [setValue, totals.total]);
@@ -224,7 +234,7 @@ function InvoiceForm({ members, onCancel, onSave, initialInvoice = null }) {
 
     <div className="invoice-form-section-heading"><h3>Invoice dates</h3></div>
     <DatePickerField label="Billing start date" value={watch("billingStartDate")} hint={error("billingStartDate")} onChange={handleBillingStartDateChange} />
-    <DatePickerField label="Due date" value={watch("dueDate")} hint={error("dueDate")} onChange={(value) => setValue("dueDate", value, { shouldDirty: true, shouldValidate: true })} />
+    <DatePickerField label="Due date" value={watch("dueDate")} hint={error("dueDate")} onChange={handleDueDateChange} />
     <input type="hidden" {...register("dueDay")} />
 
     <div className="invoice-form-section-heading"><h3>Invoiced period <span className="muted-copy">(Optional)</span></h3></div>
